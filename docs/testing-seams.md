@@ -1,0 +1,10 @@
+# Testing seams
+
+Tests cut in at these seams only. Each is fed from saved data, so no test calls Coinbase (ADR 0008).
+
+1. **Feed adapter**: saved raw Coinbase messages in, market events out. Catches parsing, integer prices (ADR 0011), sequence Gaps and reconnect decisions (ADR 0007); the socket and timers are passed in as fakes.
+2. **Market state**: market events in, Book, Trades and Candles out. Catches Book upkeep, Candle building across Intervals and clocks (ADRs 0006, 0013). Pure, so tests call it directly.
+3. **Session**: a saved Recording in, the market state at any Playhead out. Catches recording, Snapshots, seeking and speed (ADR 0005), and that Replay equals live for the same events.
+4. **Frame update**: two market states in, the change the worker sends for one Frame out (ADR 0010). Catches what reaches the main thread and that nothing queues.
+
+Painters and the React shell are checked by Playwright journeys on Marcin's computer, not by unit tests: a unit test of canvas calls would test the implementation, not what the person sees.
