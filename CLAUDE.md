@@ -4,6 +4,7 @@ A live crypto market view: a candlestick chart drawn by hand on canvas, an order
 
 - Work is done when `npm run check` passes (types, lint, format, unit tests), once the app exists.
 - Read the ADRs in `docs/adr/` before changing an area; the ones most often broken: no live value goes through React state (0002), the feed and market state stay in the worker (0004, 0010), a Gap is rebuilt, never patched (0007), prices are integer ticks (0011).
+- UI: ui-sdk components styled with Tailwind, classes combined with `tailwind-merge`, on design D's tokens in both themes (ADR 0015); the frame loop never changes class names.
 - Code is in four layers, each importing only the one below: feed adapter, market state, session, view (ADR 0009).
 - Tests cut in at the seams in `docs/testing-seams.md` and never call Coinbase; Playwright journeys and performance runs happen on Marcin's computer.
 - Use the words in `GLOSSARY.md`.

@@ -4,4 +4,4 @@ Feed messages arrive many times a second; routing them through React state would
 
 The order book stays a DOM `<table>` of 16 ask rows and 16 bid rows, created once, so screen readers get real table semantics. The loop writes `textContent` and a depth-bar CSS variable only into cells whose value changed. A table library such as TanStack Table was rejected: with a fixed 32 rows it has nothing to virtualise, and it would put the book back on React's render path. Move the book to canvas only if measurements show the table is the bottleneck.
 
-The few controls (tabs, segmented controls, the scrubber, buttons) are written by hand on native elements, not taken from a component library, to keep the bundle and the measurements small.
+The controls come from ui-sdk, styled with Tailwind (ADR 0015, which replaced the earlier choice of hand-written controls).
