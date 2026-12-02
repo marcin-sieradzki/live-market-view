@@ -7,11 +7,15 @@ A live crypto market view, built to measure and show rendering performance in a 
 - replay: record a session, then play it back at 1x, 5x and 20x with a scrubber;
 - a performance panel with FPS, frame time and messages per second.
 
-Data comes from a public crypto WebSocket feed (Coinbase Advanced Trade or Binance public streams; no account needed). Dark and light themes, WCAG 2.2 AA.
+Data comes from Coinbase Advanced Trade's public WebSocket (no account needed). Dark and light themes, WCAG 2.2 AA.
 
 ## Design
 
 The chosen design (direction D, "Pro", 2026-12-02), with its layout, colour tokens, type, motion and accessibility notes, is in Marcin's home repo: [`designs/live-market-view`](https://github.com/marcin-sieradzki/home-repo/tree/main/designs/live-market-view).
+
+## How it is built
+
+The decisions behind the architecture, and why they were made, are in [`docs/adr`](docs/adr). The words used for the domain are in [`GLOSSARY.md`](GLOSSARY.md).
 
 ## Measurements
 
