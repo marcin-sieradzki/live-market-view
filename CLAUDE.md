@@ -5,10 +5,11 @@ A live crypto market view: a candlestick chart drawn by hand on canvas, an order
 - Work is done when `npm run check` passes (types, lint, format, unit tests), once the app exists.
 - Read the ADRs in `docs/adr/` before changing an area; the ones most often broken: no live value goes through React state (0002), the feed and market state stay in the worker (0004, 0010), a Gap is rebuilt, never patched (0007), prices are integer ticks (0011).
 - UI: ui-sdk components styled with Tailwind, classes combined with `tailwind-merge`, on design D's tokens in both themes (ADR 0015); the frame loop never changes class names.
+- Writing or changing React code: follow the `vercel-react-best-practices` skill (in home-repo); where a rule differs from an ADR in `docs/adr/`, the ADR wins. Its Next.js and server rules don't apply here (ADR 0001).
 - Code is in four layers, each importing only the one below: feed adapter, market state, session, view (ADR 0009).
 - Tests cut in at the seams in `docs/testing-seams.md` and never call Coinbase; Playwright journeys and performance runs happen on Marcin's computer.
 - Use the words in `GLOSSARY.md`.
-- The build skills (`to-spec`, `to-tickets`, `implement-spec`, `tdd`, `code-review`) live in home-repo, not here; sessions start in home-repo with this repo at `repos/live-market-view`.
+- The build skills (`to-spec`, `to-tickets`, `implement-spec`, `tdd`, `code-review`) and `vercel-react-best-practices` live in home-repo, not here; sessions start in home-repo with this repo at `repos/live-market-view`.
 - Never merge a PR without Marcin's go-ahead: main deploys to production.
 - Skills and this file: write them with the `writing-for-agents` skill (in home-repo).
 
