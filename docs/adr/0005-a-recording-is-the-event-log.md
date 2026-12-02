@@ -1,3 +1,5 @@
 # A Recording is the event log, replayed through the live pipeline
 
 A Recording stores the market events as they arrived, each with its receive time, plus a book Snapshot every 10 seconds. Replay feeds those events through exactly the same market-state code as live; live and replay differ only in where the events come from, so replay cannot drift from what was shown live. Seeking restores the nearest earlier Snapshot and plays forward from it. Recordings are held in memory and saved to IndexedDB so a Session survives a reload, capped at 3 hours. Storing rendered frames or derived candles instead was rejected: it would need a second code path and could not be replayed at another candle interval.
+
+A Recording is saved in 10-second chunks, each starting with its Snapshot, in a compact encoding rather than raw JSON (both Markets come to roughly 65 MB per 3 hours). The current and the previous Session are kept; past 200 MB the oldest Session is deleted first. Recording continues while a person replays, and Back to live jumps to now.
