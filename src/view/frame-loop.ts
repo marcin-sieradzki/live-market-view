@@ -9,6 +9,7 @@ import {
   type MarketId,
   type SessionClock,
   type SessionStats,
+  type StressSettings,
   type ToWorker,
   type WorkerCrash,
 } from '../session/protocol.ts'
@@ -187,13 +188,67 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
     dirty = true
   }
 
+  // Stress mode (ADR 0008): the settings last sent to the worker, and the main-thread adapter
+  // while parsing on the main thread is switched on.
+  let sentStress: StressSettings | null = null
+  let sentWanted = ''
+  let stressIncrements: Record<MarketId, Increments> | null = null
+  let mainParser: import('../stress/main-thread.ts').MainThreadParser | null = null
+  let loadingParser = false
+
+  const syncParser = () => {
+    const main = sentStress?.parse === 'main'
+    if (!main && mainParser) {
+      mainParser.stop()
+      mainParser = null
+    }
+    if (!main || mainParser || loadingParser || !stressIncrements) return
+    loadingParser = true
+    const increments = stressIncrements
+    void import('../stress/main-thread.ts').then(({ parseOnMainThread }) => {
+      loadingParser = false
+      if (sentStress?.parse !== 'main' || mainParser) return
+      mainParser = parseOnMainThread(increments, (message) => worker.postMessage(message))
+    })
+  }
+
+  const syncStress = (next: StressSettings | null) => {
+    const before = sentStress
+    sentStress = next
+    sentWanted = ''
+    if (!next) return
+    // Leaving main-thread parsing closes its connection before the worker parses again.
+    if (before?.parse === 'main' && next.parse !== 'main') syncParser()
+    worker.postMessage({ type: 'stress', settings: next } satisfies ToWorker)
+    syncParser()
+  }
+
   const receive = (message: MessageEvent<FromWorker>) => {
     const t0 = performance.now()
-    pulling = false
-    const update = message.data.update
-    if (update) {
-      apply(update)
-      if (update.stats) messages += update.stats.messages
+    const data = message.data
+    switch (data.type) {
+      case 'update': {
+        if (data.pushed) pulledAt = t0
+        else pulling = false
+        const update = data.update
+        if (update) {
+          apply(update)
+          if (update.stats) messages += update.stats.messages
+        }
+        // Stress mode's "before": a paint for every Feed message, not once per Frame.
+        if (data.pushed) paint()
+        break
+      }
+      case 'stress-ready':
+        stressIncrements = data.increments
+        syncParser()
+        break
+      case 'stress-open':
+        mainParser?.open()
+        break
+      case 'raw':
+        mainParser?.raw(data.text)
+        break
     }
     applyMs += performance.now() - t0
   }
@@ -210,6 +265,11 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
     const start: ToWorker = { type: 'start', feed, restarted, faults: restarted ? {} : faults }
     worker.postMessage(start)
     pulling = false
+    // A restarted worker plays Stress mode from scratch: its settings go over again.
+    mainParser?.stop()
+    mainParser = null
+    stressIncrements = null
+    sentStress = null
     connectReplay((command) => worker.postMessage({ type: 'replay', command } satisfies ToWorker))
   }
 
@@ -261,13 +321,9 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
   }
   document.addEventListener('keydown', onKey)
 
-  const frame = (time: number) => {
-    const t0 = performance.now()
-    raf = requestAnimationFrame(frame)
-    // This Frame's messages; the script time is the previous Frame's, measured at its end.
-    recordFrame(metrics, time, scriptMs, messages)
-    messages = 0
-    const { market, interval, theme, panel } = useUi.getState()
+  /** Paints the chart, top bar and side panel from what the worker sent. */
+  const paint = () => {
+    const { market, interval, theme, panel, stress } = useUi.getState()
     if (theme !== paintedTheme) {
       palette = readPalette(document.documentElement)
       statusPalette = readStatusPalette(document.documentElement)
@@ -291,6 +347,7 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
         palette,
         connection === 'live' && clock?.source !== 'replay',
         performance.now(),
+        stress?.chart === 'whole',
       )
       showCandlesDrawn(chart.visible(), chart.total(market, interval))
     }
@@ -304,7 +361,7 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
     const flash = !panelOpened && !painted.stale && !staleBefore
     staleBefore = painted.stale
     if (panel === 'book' && (dirty || domChanged || bookFading()))
-      paintBook(market, painted.increments, painted.lastPrice, now, flash)
+      paintBook(market, painted.increments, painted.lastPrice, now, flash, stress?.book === 'every')
     if (dirty || domChanged) {
       paintBookStale(painted.stale)
       // Only the open tab is painted; the others catch up when opened.
@@ -319,8 +376,30 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
     }
     // The depth chart repaints itself only when its data, size, theme or Market changed.
     if (panel === 'depth' && palette) paintDepth(market, painted.increments, palette)
+  }
+
+  const frame = (time: number) => {
+    const t0 = performance.now()
+    raf = requestAnimationFrame(frame)
+    // This Frame's messages; the script time is the previous Frame's, measured at its end.
+    recordFrame(metrics, time, scriptMs, messages)
+    messages = 0
+    const { market, panel, stress } = useUi.getState()
+    if (stress !== sentStress) syncStress(stress)
+    const perMessage = stress?.paint === 'message'
+    // Painting per message, the worker pushes an update after each Feed message and the paint
+    // follows it (in `receive`); the Frame only measures.
+    if (!perMessage) paint()
     paintStatusBar(metrics, time, statusPalette)
-    if (!pulling) {
+    if (perMessage) {
+      flushSeek()
+      const wanted = `${market} ${panel}`
+      if (wanted !== sentWanted) {
+        sentWanted = wanted
+        worker.postMessage({ type: 'wanted', wanted: { market, panel } } satisfies ToWorker)
+      }
+      pulledAt = t0
+    } else if (!pulling) {
       flushSeek()
       pulling = true
       pulledAt = t0

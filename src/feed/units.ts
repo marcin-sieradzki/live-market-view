@@ -13,3 +13,11 @@ export function toUnits(value: string, increment: string): number {
   const places = Math.max(decimals(value), decimals(increment))
   return Math.round(scaled(value, places) / scaled(increment, places))
 }
+
+/** Whole units of `increment` as the decimal string the exchange would send (ADR 0011). */
+export function fromUnits(units: number, increment: string): string {
+  const places = decimals(increment)
+  const digits = String(units * scaled(increment, places)).padStart(places + 1, '0')
+  if (places === 0) return digits
+  return `${digits.slice(0, -places)}.${digits.slice(-places)}`
+}

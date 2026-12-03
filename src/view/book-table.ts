@@ -156,6 +156,8 @@ function paintSide(
   inc: Increments,
   now: number,
   flash: boolean,
+  /** Stress mode's "before": every cell's text and variables are written, changed or not. */
+  every: boolean,
 ) {
   let total = 0
   for (let row = 0; row < BOOK_ROWS; row += 1) {
@@ -168,27 +170,28 @@ function paintSide(
     // An empty row (size 0) is keyed -1 so its price cell is cleared once.
     const shownPrice = filled ? price : -1
     const shownTotal = filled ? total : 0
-    if (shownPrice !== c.shownPrice) {
+    const moved = shownPrice !== c.shownPrice
+    // Another Level moved into the row: its flash, if any, belonged to the one before.
+    if (moved) c.flashAt = -Infinity
+    else if (flash && size !== c.shownSize) maybeFlash(c, size, now)
+    if (every || moved) {
       c.price.textContent = filled ? formatUnits(price, inc.price) : ''
       c.shownPrice = shownPrice
-      // Another Level moved into the row: its flash, if any, belonged to the one before.
-      c.flashAt = -Infinity
-    } else if (flash && size !== c.shownSize) {
-      maybeFlash(c, size, now)
     }
-    if (size !== c.shownSize) {
+    if (every || size !== c.shownSize) {
       c.size.textContent = filled ? formatSize(size, inc.size) : ''
       c.shownSize = size
     }
-    if (shownTotal !== c.shownTotal) {
+    if (every || shownTotal !== c.shownTotal) {
       c.total.textContent = filled ? formatSize(total, inc.size) : ''
       c.shownTotal = shownTotal
     }
     const depth = filled && most > 0 ? (total / most).toFixed(3) : '0'
-    if (depth !== c.shownDepth) {
+    if (every || depth !== c.shownDepth) {
       c.row.style.setProperty('--depth', depth)
       c.shownDepth = depth
     }
+    if (every) c.shownFlash = ''
     if (paintFlash(c, now)) fading = true
   }
 }
@@ -222,6 +225,7 @@ export function paintBook(
   lastPrice: number | null,
   now: number,
   flash: boolean,
+  everyCell = false,
 ): void {
   if (!cells || !increments) return
   const key = `${market} ${increments.price} ${increments.size}`
@@ -232,13 +236,17 @@ export function paintBook(
       c.flashAt = -Infinity
     }
     shownKey = key
+  } else if (everyCell) {
+    // Stress mode's "before": the Spread and last price are written again too.
+    shownSpread = ''
+    shownLast = ''
   }
   fading = false
   const { bids, asks } = rows[market]
   // Depth bars share one scale: the deeper side's cumulative size over its 16 rows.
   const most = Math.max(sideTotal(bids), sideTotal(asks))
-  paintSide(bids, cells.bids, most, increments, now, flash)
-  paintSide(asks, cells.asks, most, increments, now, flash)
+  paintSide(bids, cells.bids, most, increments, now, flash, everyCell)
+  paintSide(asks, cells.asks, most, increments, now, flash, everyCell)
 
   const bestBid = bids[1]! > 0 ? bids[0]! : null
   const bestAsk = asks[1]! > 0 ? asks[0]! : null

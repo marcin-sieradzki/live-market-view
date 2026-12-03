@@ -394,6 +394,8 @@ export function createChart() {
       palette: Palette,
       live: boolean,
       now: number,
+      /** Stress mode's "before" of ADR 0012: the base canvas is redrawn every Frame too. */
+      whole = false,
     ): void {
       const baseCtx = base?.getContext('2d')
       const topCtx = top?.getContext('2d')
@@ -422,6 +424,7 @@ export function createChart() {
       const range = shown ? rangeOf(view, shown.extent, shown.plotW) : null
 
       const stale =
+        whole ||
         resized ||
         drawn.mirror !== mirror ||
         drawn.closedRevision !== mirror.closedRevision ||

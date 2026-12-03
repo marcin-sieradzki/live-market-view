@@ -338,3 +338,42 @@ export function recordingBytes(recording: Recording): number {
   }
   return bytes
 }
+
+/**
+ * What the Recording's window holds, as market events in the order they arrived: first the Book
+ * of the Snapshot the window starts at (a `book` snapshot per Market that had Levels), then every
+ * recorded event received from the window's start on. Stress mode plays these (ADR 0008).
+ */
+export function recordedEvents(recording: Recording): MarketEvent[] {
+  const span = recordingSpan(recording)
+  const first = recording.chunks[0]
+  if (!span || !first) return []
+  const out: MarketEvent[] = []
+  for (const market of MARKETS) {
+    const saved = first.snapshot.markets[market]
+    const pairs = (side: typeof saved.bids) => {
+      const flat: number[] = []
+      // Saved worst first; the Feed sends the nearest Level first.
+      for (let i = side.prices.length - 1; i >= 0; i -= 1)
+        flat.push(side.prices[i]!, side.sizes[i]!)
+      return flat
+    }
+    if (saved.bids.prices.length === 0 && saved.asks.prices.length === 0) continue
+    out.push({
+      kind: 'book',
+      seq: saved.seq,
+      receivedAt: span.start,
+      market,
+      snapshot: true,
+      bids: pairs(saved.bids),
+      asks: pairs(saved.asks),
+    })
+  }
+  for (const chunk of recording.chunks) {
+    for (let i = 0; i < chunk.n; i += 1) {
+      if (chunk.receivedAt[i]! < span.start) continue
+      out.push(decode(chunk, i))
+    }
+  }
+  return out
+}

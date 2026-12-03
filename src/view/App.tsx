@@ -1,11 +1,17 @@
+import { lazy, Suspense } from 'react'
 import { attachAnnouncer } from './frame-loop.ts'
 import { ChartPanel } from './ChartPanel.tsx'
 import { PanelBoundary } from './PanelBoundary.tsx'
 import { SidePanel } from './SidePanel.tsx'
 import { StatusBar } from './StatusBar.tsx'
 import { TopBar } from './TopBar.tsx'
+import { useUi } from './ui-store.ts'
+
+// Stress mode's controls load only with `?stress=1`, outside the main bundle (ADR 0008).
+const StressBar = lazy(() => import('./StressBar.tsx'))
 
 export function App() {
+  const stress = useUi((s) => s.stress !== null)
   return (
     // At phone width the page scrolls, chart above side panel, and the status bar stays at the
     // bottom; from md up everything fits the window side by side.
@@ -23,6 +29,11 @@ export function App() {
           <SidePanel />
         </PanelBoundary>
       </main>
+      {stress && (
+        <Suspense fallback={null}>
+          <StressBar />
+        </Suspense>
+      )}
       <PanelBoundary panel="status" label="Performance" className="flex-row py-1">
         <StatusBar />
       </PanelBoundary>

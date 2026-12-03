@@ -16,9 +16,35 @@ declare const self: DedicatedWorkerGlobalScope
 
 const session = createSession()
 let feed: ToWorker & { type: 'start' } = { type: 'start', feed: 'live' }
+/** Stress mode's player, loaded only with `?stress=1` (ADR 0008). */
+let stress: import('./stress/worker-stress.ts').StressWorker | null = null
+/** Stress messages that came before the player was ready; the latest settings win. */
+const early: ToWorker[] = []
+
+const post = (message: FromWorker) => self.postMessage(message)
+
+async function startStressMode() {
+  const { startStress, stressRecording } = await import('./stress/worker-stress.ts')
+  const recording = await stressRecording(fixtureUrl, candlesFixtureUrl)
+  stress = startStress({ session, post, recording })
+  for (const message of early.splice(0)) onStressMessage(message)
+}
+
+function onStressMessage(data: ToWorker): void {
+  if (!stress) {
+    early.push(data)
+    return
+  }
+  if (data.type === 'stress') stress.settings(data.settings)
+  else if (data.type === 'wanted') stress.wanted(data.wanted)
+  else if (data.type === 'stress-connect') stress.connectMain()
+  else if (data.type === 'stress-disconnect') stress.disconnectMain()
+  else if (data.type === 'events') stress.events(data.events, data.fromMessage)
+}
 
 async function start(choice: ToWorker & { type: 'start' }) {
   feed = choice
+  if (choice.feed === 'stress') return startStressMode()
   let connect: Connect
   let exchange: typeof fetch = fetch
   let increments = FALLBACK_INCREMENTS
@@ -75,9 +101,11 @@ self.onmessage = (message: MessageEvent<ToWorker>) => {
   if (data.type === 'start') void start(data)
   else if (data.type === 'replay') session.command(data.command)
   else if (data.type === 'pull') {
+    stress?.wanted(data.wanted)
     const update = session.takeFrameUpdate(data.wanted)
-    self.postMessage({ type: 'update', update } satisfies FromWorker)
-  } else if (feed.feed === 'fixture') {
+    post({ type: 'update', update })
+  } else if (data.type !== 'crash') onStressMessage(data)
+  else if (feed.feed === 'fixture') {
     if (data.how === 'throw') throw new Error('Worker crash requested by a test')
     for (;;) {
       // A hang: this worker never answers again, and the main thread restarts it.
