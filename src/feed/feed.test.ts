@@ -22,7 +22,7 @@ function fakeConnection() {
 }
 
 describe('the Feed', () => {
-  it('subscribes to heartbeats and Trades for both Markets once the socket opens', () => {
+  it('subscribes to heartbeats, Trades and the Book for both Markets once the socket opens', () => {
     const socket = fakeConnection()
     startFeed({ connect: socket.connect, increments: FALLBACK_INCREMENTS, now: () => 0 }, () => {})
     expect(socket.sent).toEqual([])
@@ -30,6 +30,7 @@ describe('the Feed', () => {
     expect(socket.sent).toEqual([
       { type: 'subscribe', product_ids: ['BTC-USD', 'ETH-USD'], channel: 'heartbeats' },
       { type: 'subscribe', product_ids: ['BTC-USD', 'ETH-USD'], channel: 'market_trades' },
+      { type: 'subscribe', product_ids: ['BTC-USD', 'ETH-USD'], channel: 'level2' },
     ])
   })
 

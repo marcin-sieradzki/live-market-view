@@ -41,6 +41,18 @@ export type MarketEvent =
     }
   /** 1m Candles from the exchange's REST API, filling the chart before this Session (ADR 0006). */
   | { kind: 'backfill'; receivedAt: number; market: MarketId; candles: Candle[] }
+  | {
+      /** One Market's part of a `level2` message: a whole new Book, or the Levels that changed. */
+      kind: 'book'
+      seq: number
+      receivedAt: number
+      market: MarketId
+      /** True for a snapshot, which replaces the Book; false for an update. */
+      snapshot: boolean
+      /** Flat `[price, size, price, size, …]` in ticks and size units; size 0 removes the Level. */
+      bids: number[]
+      asks: number[]
+    }
   | { kind: 'heartbeat'; seq: number; receivedAt: number; counter: number }
   | { kind: 'increments'; receivedAt: number; market: MarketId; increments: Increments }
   | { kind: 'connection'; receivedAt: number; state: ConnectionState }

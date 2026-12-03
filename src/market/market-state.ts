@@ -13,12 +13,14 @@ import {
   createCandleSeries,
   type CandleSeries,
 } from './candle-series.ts'
+import { createBook, replaceSide, updateSide, type Book } from './book.ts'
 import { createTradeRing, pushTrade, type TradeRing } from './trade-ring.ts'
 
 export type { Candle, ConnectionState, Increments, MarketEvent, MarketId }
 export { MARKETS }
 export type { Trade } from './trade-ring.ts'
 export type { CandleSeries } from './candle-series.ts'
+export type { Book, Level } from './book.ts'
 
 const TRADES_KEPT = 4096
 const CANDLES_KEPT = 4096
@@ -40,6 +42,7 @@ export interface MarketData {
   trades: TradeRing
   /** Built from Trades at every Interval at once (ADR 0006); 1m also holds the backfill. */
   candles: Record<Interval, CandleSeries>
+  book: Book
 }
 
 export interface MarketState {
@@ -59,6 +62,7 @@ function createMarket(): MarketData {
       '30s': createCandleSeries(INTERVAL_MS['30s'], CANDLES_KEPT),
       '1m': createCandleSeries(INTERVAL_MS['1m'], CANDLES_KEPT),
     },
+    book: createBook(),
   }
 }
 
@@ -86,6 +90,14 @@ export function applyEvent(state: MarketState, event: MarketEvent): void {
     case 'backfill':
       addBackfill(state.markets[event.market].candles['1m'], event.candles)
       break
+    case 'book': {
+      const { book } = state.markets[event.market]
+      const apply = event.snapshot ? replaceSide : updateSide
+      apply(book.bids, event.bids)
+      apply(book.asks, event.asks)
+      book.seq = event.seq
+      break
+    }
     case 'increments':
       state.markets[event.market].increments = event.increments
       break

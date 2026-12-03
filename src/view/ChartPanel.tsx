@@ -43,7 +43,7 @@ export function ChartPanel() {
   return (
     <section
       aria-label="Price chart"
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel"
+      className="flex min-h-[420px] min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel md:min-h-0"
     >
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-hair p-1.5">
         <IntervalControl />
