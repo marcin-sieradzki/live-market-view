@@ -5,3 +5,13 @@ The Paper account trades like a perpetual-futures venue (Kraken Pro, Hyperliquid
 Fills are as honest as the data allows: a market Order walks the live Book Level by Level, so size costs slippage; a limit Order fills only when a real Trade prints through its price, since a resting order would wait in the queue at that price; our Orders never change the real Book. While a Market is Stale, new market Orders are refused and Fills, Take-profits, Stop-losses and Liquidations pause until the Book is rebuilt (ADR 0007).
 
 The Paper account is a pure module in the worker beside market state (ADR 0009's market layer), applied to every market event, so a Stop-loss or Liquidation is checked on every price, not once per Frame; the view gets the account in the Frame update and sends Orders as commands (ADR 0010). It trades on the live Feed only: in Replay and Stress mode the controls are off, and live Positions keep being checked in the background. The account is kept in the browser across reloads, with a Reset to $10,000.
+
+## Rules (Marcin, 2026-12-03, round 2)
+
+- One Position per Market: an Order on the other side reduces it, and a large enough one flips it. Margin is set aside per Position (size × price ÷ leverage), so one Liquidation cannot reach the rest of the balance.
+- Unrealised P&L and Liquidation use the mid price (halfway between best bid and best ask), so one odd Trade cannot liquidate; Take-profit and Stop-loss trigger on Trades, as a real stop does.
+- Liquidation when the margin left falls below 0.5% of the Position's size; it closes like a market Order walking the Book, and what is left of its margin returns to the balance.
+- Size is typed in USD (or in BTC/ETH by a switch), rounded to Coinbase's increments; under $10 is refused; leverage defaults to 1x. Limit Orders rest until cancelled; one that already crosses the Book fills at once as a taker.
+- Time the tab was closed is caught up from Exchange REST 1-minute Candles: a Take-profit, Stop-loss, Liquidation or resting limit price that a Candle crossed fills at that price, and when one Candle crossed both a Take-profit and a Stop-loss, the Stop-loss counts. This is the one place the simulation knows less than an exchange would; the README says so.
+- Fills, Take-profits, Stop-losses and Liquidations are announced politely, like Connection state (an addition to ADR 0014); prices still are not.
+- The worker keeps the Paper account in IndexedDB, written after every change; without storage it runs in memory and says so.

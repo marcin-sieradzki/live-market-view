@@ -100,8 +100,16 @@ _Avoid_: bet, holding
 Prices set on a Position that close it when the Market reaches them, to lock in a gain or cap a loss.
 _Avoid_: TP/SL in prose, target
 
+**Mid price**:
+Halfway between the best bid and the best ask; what open Positions are valued at.
+_Avoid_: mark price (venues compute that differently)
+
+**Margin**:
+The part of the balance set aside for one Position: its size times its entry price, divided by its leverage.
+_Avoid_: collateral
+
 **Liquidation**:
-Closing a Position by force when its loss has used up the margin set aside for it.
+Closing a Position by force when its loss has used up nearly all of its Margin.
 
 **P&L**:
 Profit and loss in USD: unrealised while a Position is open, realised once it closes, after fees.
