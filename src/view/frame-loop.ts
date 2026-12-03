@@ -9,8 +9,10 @@ import {
   type ToWorker,
 } from '../session/protocol.ts'
 import { formatUnits } from './format.ts'
+import { createFrameMetrics, recordFrame, watchLongFrames } from './metrics.ts'
 import { paintPriceLine, readPalette, type Palette } from './price-line.ts'
 import { createPriceSeries, pushPoint, type PriceSeries } from './price-series.ts'
+import { paintStatusBar, readStatusPalette } from './status-bar.ts'
 import { useUi } from './ui-store.ts'
 
 interface Painted {
@@ -82,6 +84,13 @@ export function startFrameLoop(feed: FeedChoice) {
   let dirty = true
 
   let palette: Palette | null = null
+  let statusPalette = readStatusPalette(document.documentElement)
+  const metrics = createFrameMetrics()
+  watchLongFrames(metrics)
+  // Feed messages and script time since the last Frame was recorded.
+  let messages = 0
+  let applyMs = 0
+  let scriptMs = 0
   let paintedTheme: string | null = null
   let paintedMarket: MarketId | null = null
 
@@ -99,16 +108,27 @@ export function startFrameLoop(feed: FeedChoice) {
   }
 
   worker.onmessage = (message: MessageEvent<FromWorker>) => {
+    const t0 = performance.now()
     pulling = false
-    if (message.data.update) apply(message.data.update)
+    const update = message.data.update
+    if (update) {
+      apply(update)
+      if (update.stats) messages += update.stats.messages
+    }
+    applyMs += performance.now() - t0
   }
   worker.postMessage({ type: 'start', feed } satisfies ToWorker)
 
-  const frame = () => {
+  const frame = (time: number) => {
+    const t0 = performance.now()
     raf = requestAnimationFrame(frame)
+    // This Frame's messages; the script time is the previous Frame's, measured at its end.
+    recordFrame(metrics, time, scriptMs, messages)
+    messages = 0
     const { market, theme } = useUi.getState()
     if (theme !== paintedTheme) {
       palette = readPalette(document.documentElement)
+      statusPalette = readStatusPalette(document.documentElement)
       paintedTheme = theme
       dirty = true
     }
@@ -138,14 +158,19 @@ export function startFrameLoop(feed: FeedChoice) {
       dirty = false
       domChanged = false
     }
+    paintStatusBar(metrics, time, statusPalette)
     if (!pulling) {
       pulling = true
       worker.postMessage({ type: 'pull' } satisfies ToWorker)
     }
+    scriptMs = performance.now() - t0 + applyMs
+    applyMs = 0
   }
   let raf = requestAnimationFrame(frame)
 
   return {
+    /** What the status bar shows, for Stress mode to read. */
+    metrics,
     stop() {
       cancelAnimationFrame(raf)
       worker.terminate()

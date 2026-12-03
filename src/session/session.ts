@@ -8,12 +8,21 @@ import { createFrameUpdater, type FrameUpdate } from './frame-update.ts'
 export function createSession() {
   const state = createMarketState()
   const updater = createFrameUpdater()
+  const received = { messages: 0, events: 0 }
   return {
     receive(event: MarketEvent): void {
+      received.events += 1
       applyEvent(state, event)
     },
+    /** Called once per Feed message, before its events arrive through `receive`. */
+    countMessage(): void {
+      received.messages += 1
+    },
     takeFrameUpdate(): FrameUpdate | null {
-      return updater.take(state)
+      const update = updater.take(state, received)
+      received.messages = 0
+      received.events = 0
+      return update
     },
   }
 }

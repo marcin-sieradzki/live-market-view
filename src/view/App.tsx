@@ -1,4 +1,5 @@
 import { ChartPanel } from './ChartPanel.tsx'
+import { StatusBar } from './StatusBar.tsx'
 import { TopBar } from './TopBar.tsx'
 
 export function App() {
@@ -8,6 +9,7 @@ export function App() {
       <main className="flex min-h-0 flex-1">
         <ChartPanel />
       </main>
+      <StatusBar />
     </div>
   )
 }

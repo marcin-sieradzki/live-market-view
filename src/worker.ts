@@ -23,7 +23,16 @@ async function start(feed: FeedChoice) {
     increments = await loadIncrements(fetch)
     connect = connectSocket(COINBASE_URL)
   }
-  startFeed({ connect, increments, now: Date.now }, session.receive)
+  // Each raw Feed message is counted for the status bar before the adapter parses it.
+  const counted: Connect = (handlers) =>
+    connect({
+      ...handlers,
+      message(text) {
+        session.countMessage()
+        handlers.message(text)
+      },
+    })
+  startFeed({ connect: counted, increments, now: Date.now }, session.receive)
 }
 
 self.onmessage = (message: MessageEvent<ToWorker>) => {
