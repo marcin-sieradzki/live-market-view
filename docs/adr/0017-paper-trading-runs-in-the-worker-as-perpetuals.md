@@ -19,3 +19,5 @@ The Paper account is a pure module in the worker beside market state (ADR 0009's
 ## Layout
 
 Direction T2 on the design canvas (Marcin, 2026-12-03): an always-visible ticket column on the right with the Paper account at its top, and a Positions / Orders / History / Stats panel under the chart, which gets narrower. T1 (ticket as a side-panel tab) hid the Book while trading; T3 (ticket under a shortened Book) left too few Levels to see what a market Order would walk.
+
+On a phone (below 768 px) the ticket is a full-width sheet opened from Buy and Sell buttons fixed above the status bar, and the Positions panel stacks under the chart. Keyboard: B and S focus the ticket on Buy or Sell, Enter in the size field places the Order, Esc leaves the ticket; there is no one-key trading.
