@@ -49,6 +49,30 @@ describe('frame metrics', () => {
     expect(m.metrics.messagesPerPaint).toBeCloseTo(6)
   })
 
+  it('counts each paint when Stress mode paints per message, not one per Frame', () => {
+    const m = start()
+    // About 3 messages a Frame, each painted as it came.
+    for (let i = 0; i < 60; i += 1) {
+      m.time += 13
+      recordFrame(m.metrics, m.time, 0, 3, 3)
+    }
+    expect(m.metrics.messagesPerPaint).toBeCloseTo(1)
+    // A Frame that painted nothing still adds its messages, as painting per Frame drops none.
+    m.time += 13
+    recordFrame(m.metrics, m.time, 0, 2, 1)
+    expect(m.metrics.messagesPerPaint).toBeCloseTo(182 / 181)
+  })
+
+  it('forgets paints counted per message once their Frames are older than the last `size`', () => {
+    const m = start(10)
+    for (let i = 0; i < 10; i += 1) {
+      m.time += 16
+      recordFrame(m.metrics, m.time, 0, 4, 4)
+    }
+    run(m, 10, 16, 0, 4)
+    expect(m.metrics.messagesPerPaint).toBeCloseTo(4)
+  })
+
   it('forgets Frames older than the last `size`', () => {
     const m = start(120)
     run(m, 120, 100, 9, 1)

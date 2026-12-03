@@ -127,6 +127,8 @@ export function startFrameLoop(
   watchLongFrames(metrics)
   // Feed messages and script time since the last Frame was recorded.
   let messages = 0
+  // Painting per message: the paints since the last Frame that brought messages.
+  let messagePaints = 0
   let applyMs = 0
   let scriptMs = 0
   let paintedTheme: string | null = null
@@ -258,7 +260,10 @@ export function startFrameLoop(
           if (update.stats) messages += update.stats.messages
         }
         // Stress mode's "before": a paint for every Feed message, not once per Frame.
-        if (data.pushed) paint()
+        if (data.pushed) {
+          paint()
+          if (update?.stats?.messages) messagePaints += 1
+        }
         break
       }
       case 'stress-ready':
@@ -423,9 +428,12 @@ export function startFrameLoop(
     const t0 = performance.now()
     raf = requestAnimationFrame(frame)
     // This Frame's messages; the script time is the previous Frame's, measured at its end.
-    recordFrame(metrics, time, scriptMs, messages)
-    messages = 0
     const { market, panel, stress } = useUi.getState()
+    if (sentStress?.paint === 'message')
+      recordFrame(metrics, time, scriptMs, messages, messagePaints)
+    else recordFrame(metrics, time, scriptMs, messages)
+    messages = 0
+    messagePaints = 0
     if (stress !== sentStress) syncStress(stress)
     const perMessage = stress?.paint === 'message'
     // Painting per message, the worker pushes an update after each Feed message and the paint

@@ -12,6 +12,8 @@ export interface FrameMetrics {
   readonly scriptTimes: Float64Array
   /** Feed messages that reached the view with each Frame. */
   readonly messages: Float64Array
+  /** Paints that brought messages in each Frame: one, or one per message painting per message. */
+  readonly paints: Float64Array
   /** Feed messages per second as it stood at each Frame. */
   readonly rates: Float64Array
   /** Where the next Frame is written. */
@@ -24,7 +26,7 @@ export interface FrameMetrics {
   frameMs: number
   scriptMs: number
   messagesPerSecond: number
-  /** Messages per Frame, over the Frames that brought any. */
+  /** Messages per paint that brought any: per Frame, or per message in Stress mode's "before". */
   messagesPerPaint: number
   /** Long animation frames seen since the page opened; null where the browser cannot tell. */
   longFrames: number | null
@@ -39,6 +41,7 @@ export function createFrameMetrics(size = SPARKLINE_FRAMES): FrameMetrics {
     frameDeltas: new Float64Array(size),
     scriptTimes: new Float64Array(size),
     messages: new Float64Array(size),
+    paints: new Float64Array(size),
     rates: new Float64Array(size),
     head: 0,
     frames: 0,
@@ -54,14 +57,17 @@ export function createFrameMetrics(size = SPARKLINE_FRAMES): FrameMetrics {
 }
 
 /**
- * Records one Frame at `time` (the animation-frame timestamp), with the script time it took and
- * the Feed messages it brought. The first Frame only sets the clock.
+ * Records one Frame at `time` (the animation-frame timestamp), with the script time it took, the
+ * Feed messages it brought and the paints that brought them: by default one when it brought any,
+ * as the view paints once per Frame; Stress mode's paint per message passes its count. The first
+ * Frame only sets the clock.
  */
 export function recordFrame(
   metrics: FrameMetrics,
   time: number,
   scriptMs: number,
   messages: number,
+  paints = messages > 0 ? 1 : 0,
 ): void {
   const last = metrics.lastTime
   metrics.lastTime = time
@@ -73,17 +79,18 @@ export function recordFrame(
     sums.delta -= metrics.frameDeltas[at]!
     sums.script -= metrics.scriptTimes[at]!
     sums.messages -= metrics.messages[at]!
-    if (metrics.messages[at]! > 0) sums.paints -= 1
+    sums.paints -= metrics.paints[at]!
   } else {
     metrics.frames += 1
   }
   metrics.frameDeltas[at] = delta
   metrics.scriptTimes[at] = scriptMs
   metrics.messages[at] = messages
+  metrics.paints[at] = paints
   sums.delta += delta
   sums.script += scriptMs
   sums.messages += messages
-  if (messages > 0) sums.paints += 1
+  sums.paints += paints
 
   const n = metrics.frames
   metrics.frameMs = sums.delta / n
