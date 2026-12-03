@@ -32,6 +32,27 @@ let stressSettings: StressSettings | null = null
 
 const post = (message: FromWorker) => self.postMessage(message)
 
+/** The Paper account's chunk, loaded on the first Order or the first live Frame (ADR 0017). */
+let paperLoaded: Promise<void> | null = null
+const loadPaper = () =>
+  (paperLoaded ??= import('./session/trading.ts').then(({ createPaperDesk }) =>
+    session.attachPaper(createPaperDesk()),
+  ))
+
+async function trade(data: ToWorker & { type: 'paper' }) {
+  // Stress mode plays a Recording through the live state: nothing there is the real Market.
+  if (feed.feed === 'stress') {
+    post({
+      type: 'paper',
+      id: data.id,
+      result: { filled: false, reason: 'Trading is off in Stress mode.' },
+    })
+    return
+  }
+  await loadPaper()
+  post({ type: 'paper', id: data.id, result: session.trade(data.command) })
+}
+
 /**
  * Stress mode plays a Recording file (`?recording=`, or one loaded later) when there is one, and
  * otherwise the fixture minute recorded in-process (ADR 0008).
@@ -169,15 +190,9 @@ self.onmessage = (message: MessageEvent<ToWorker>) => {
     case 'replay':
       session.command(data.command)
       break
-    case 'paper': {
-      // Stress mode plays a Recording through the live state: nothing there is the real Market.
-      const result =
-        feed.feed === 'stress'
-          ? ({ filled: false, reason: 'Trading is off in Stress mode.' } as const)
-          : session.trade(data.command)
-      post({ type: 'paper', id: data.id, result })
+    case 'paper':
+      void trade(data)
       break
-    }
     case 'export':
       void exportRecording()
       break
@@ -187,6 +202,7 @@ self.onmessage = (message: MessageEvent<ToWorker>) => {
     case 'pull': {
       stress?.wanted(data.wanted)
       const update = session.takeFrameUpdate(data.wanted)
+      if (update?.connection === 'live') void loadPaper()
       post({ type: 'update', update })
       break
     }

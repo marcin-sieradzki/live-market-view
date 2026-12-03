@@ -5,7 +5,7 @@ import {
   SegmentedControlItem,
 } from '@ui-sdk/react/segmented-control'
 import { useId, useState, type FormEvent } from 'react'
-import { type MarketId, type OrderResult, type OrderSide } from '../session/protocol.ts'
+import { MIN_ORDER, type MarketId, type OrderResult, type OrderSide } from '../session/protocol.ts'
 import { attachAccount, incrementsFor } from './account-panel.ts'
 import { cn } from './cn.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
@@ -88,6 +88,10 @@ function Ticket() {
     const usd = parseMoney(size)
     if (usd === null) {
       setNote({ text: 'Type a size in USD, such as 250.', kind: 'block' })
+      return
+    }
+    if (usd < MIN_ORDER) {
+      setNote({ text: 'An Order must be at least $10.', kind: 'block' })
       return
     }
     setPlacing(true)

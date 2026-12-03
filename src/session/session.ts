@@ -3,15 +3,9 @@ import {
   createMarketState,
   type MarketEvent,
   type MarketId,
+  type MarketState,
 } from '../market/market-state.ts'
-import {
-  closePosition,
-  createPaperAccount,
-  placeMarketOrder,
-  valueAccount,
-  type MarketOrder,
-  type OrderResult,
-} from '../market/paper-account.ts'
+import type { AccountValue, MarketOrder, OrderResult } from '../market/paper-account.ts'
 import {
   createFrameUpdater,
   type FrameUpdate,
@@ -46,6 +40,15 @@ export type ReplayCommand =
 /** What the ticket and the Positions tab ask of the Paper account (ADR 0017). */
 export type PaperCommand = ({ do: 'order' } & MarketOrder) | { do: 'close'; market: MarketId }
 
+/**
+ * The Paper account and what it answers, loaded in the worker's own trading chunk (ADR 0017) and
+ * handed to the Session when it arrives; until then the Frame update carries no account.
+ */
+export interface PaperDesk {
+  trade(command: PaperCommand, live: MarketState): OrderResult
+  value(live: MarketState): AccountValue
+}
+
 export interface SessionOptions {
   /** The clock receive times are stamped with; Replay is paced by it (ADR 0013). */
   now?: () => number
@@ -59,7 +62,7 @@ export interface SessionOptions {
 export function createSession({ now = Date.now }: SessionOptions = {}) {
   const live = createMarketState()
   // Trades on the live Feed only: Replay never feeds it (ADR 0017).
-  const paper = createPaperAccount()
+  let paper: PaperDesk | null = null
   const recording = createRecording()
   const received = { messages: 0, events: 0 }
   let updater = createFrameUpdater()
@@ -165,11 +168,14 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
           break
       }
     },
+    /** The Paper account, once its chunk has loaded. */
+    attachPaper(desk: PaperDesk): void {
+      paper = desk
+    },
     /** An Order or a close, filled against the live Book whatever the view shows. */
     trade(command: PaperCommand): OrderResult {
-      if (command.do === 'close') return closePosition(paper, live, command.market)
-      const { market, side, size } = command
-      return placeMarketOrder(paper, live, { market, side, size })
+      if (!paper) return { filled: false, reason: 'The Paper account is still loading.' }
+      return paper.trade(command, live)
     },
     /** The Recording's window as a file (ADR 0005), with the Candles from before it. */
     exportRecording(): Promise<Uint8Array> {
@@ -184,12 +190,7 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
     /** What changed since the last pull, for the tab and Market the view shows. */
     takeFrameUpdate(wanted?: Wanted): FrameUpdate | null {
       advance()
-      let update = updater.take(
-        replay ? replay.state : live,
-        received,
-        wanted,
-        valueAccount(paper, live),
-      )
+      let update = updater.take(replay ? replay.state : live, received, wanted, paper?.value(live))
       received.messages = 0
       received.events = 0
       const next = clock()
