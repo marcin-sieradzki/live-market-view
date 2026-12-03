@@ -104,3 +104,79 @@ export function seen(state: MarketState, levels = 1000) {
     }),
   }
 }
+
+/** BTC-USD at about 56,150.00 in 0.01 ticks, a 36,000-Level snapshot, sizes up to 50 BTC. */
+export function* realShaped(seconds: number): Generator<MarketEvent> {
+  let r = 11
+  const rand = () => {
+    r = (r * 1_103_515_245 + 12_345) % 2_147_483_648
+    return r / 2_147_483_648
+  }
+  // Sizes in 1e-8 units: some past 2^31 and 2^32 (21.4 and 42.9 BTC).
+  const size = () =>
+    rand() < 0.1 ? 2_000_000_000 + Math.floor(rand() * 3_000_000_000) : Math.floor(rand() * 9e7)
+  const mid = 5_615_000
+  const bids: number[] = []
+  const asks: number[] = []
+  for (let i = 1; i <= 18_000; i += 1) {
+    bids.push(mid - i, 1 + size())
+    asks.push(mid + i, 1 + size())
+  }
+  // Real Books hold outliers far from the Spread: asks at 30,000,000.00 and 37,917,019.58.
+  asks.push(3_000_000_000, 100, 3_791_701_958, 5_000)
+  let seq = 0
+  yield { kind: 'connection', receivedAt: T0, state: 'live' }
+  yield {
+    kind: 'book',
+    seq: ++seq,
+    receivedAt: T0,
+    market: 'BTC-USD',
+    snapshot: true,
+    bids,
+    asks,
+  }
+  // The exchange's 1m Candles before the Session, volume in size units (ADR 0006).
+  const minute = Math.floor(T0 / 60_000) * 60_000
+  const candles = Array.from({ length: 30 }, (_, i) => ({
+    start: minute - (30 - i) * 60_000,
+    open: mid,
+    high: mid + 50,
+    low: mid - 50,
+    close: mid + 5,
+    volume: 1_500_000_000 + i * 10_000_000,
+  }))
+  yield { kind: 'backfill', receivedAt: T0 + 300, market: 'BTC-USD', candles }
+  for (let k = 0; k < seconds * 40; k += 1) {
+    const at = T0 + 1 + k * 25
+    const pairsOf = () => {
+      const out: number[] = []
+      for (let l = 0; l < 25; l += 1) {
+        // Near the Spread, a third of them removals (new_quantity "0").
+        out.push(mid + 1 + Math.floor(rand() * 60), rand() < 0.33 ? 0 : size())
+      }
+      return out
+    }
+    yield {
+      kind: 'book',
+      seq: ++seq,
+      receivedAt: at,
+      market: 'BTC-USD',
+      snapshot: false,
+      bids: pairsOf().map((v, i) => (i % 2 === 0 ? v - 62 : v)),
+      asks: pairsOf(),
+    }
+    if (k % 4 === 0) {
+      yield {
+        kind: 'trade',
+        seq: ++seq,
+        receivedAt: at,
+        market: 'BTC-USD',
+        tradeId: String(1_155_430_937 + k),
+        price: mid + Math.floor(rand() * 20) - 10,
+        size: size(),
+        side: rand() < 0.5 ? 'buy' : 'sell',
+        time: at - 60,
+      }
+    }
+  }
+}

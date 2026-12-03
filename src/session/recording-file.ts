@@ -56,7 +56,8 @@ const COLUMNS = {
   time: ['Int32Array', 'events'],
   levelEnd: ['Uint32Array', 'events'],
   bidEnd: ['Uint32Array', 'events'],
-  price: ['Int32Array', 'levels'],
+  priceLow: ['Uint32Array', 'levels'],
+  priceHigh: ['Uint8Array', 'levels'],
   sizeLow: ['Uint32Array', 'levels'],
   sizeHigh: ['Uint16Array', 'levels'],
 } as const satisfies Record<string, readonly [TypeName, 'events' | 'levels']>

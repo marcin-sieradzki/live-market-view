@@ -9,7 +9,7 @@ import {
   recordingSpan,
   replayFrom,
 } from './recording.ts'
-import { events, recordLive, seen, T0 } from './test-events.ts'
+import { events, realShaped, recordLive, seen, T0 } from './test-events.ts'
 
 describe('Replay of a Recording', () => {
   it('gives the same Book, Trades and Candles as live for the same events', () => {
@@ -124,7 +124,7 @@ describe('the Recording’s window', () => {
     expect(kept.at(-1)).toEqual({ price: 99_000, size: 1000 })
   })
 
-  it('holds 5 minutes of the measured load (1,700 Levels and 66 Trades a second) in under 8 MB', () => {
+  it('holds 5 minutes of the measured load (1,700 Levels and 66 Trades a second) in under 10 MB', () => {
     const live = createMarketState()
     const recording = createRecording()
     let seq = 0
@@ -183,6 +183,18 @@ describe('the Recording’s window', () => {
         applyEvent(live, e)
       }
     }
-    expect(recordingBytes(recording)).toBeLessThan(8 * 1024 * 1024)
+    expect(recordingBytes(recording)).toBeLessThan(10_000_000)
+  })
+})
+
+describe('Replay of real-sized Book data', () => {
+  it('gives the same Book and Candles as live, from the start and from a seek', () => {
+    const { live, recording } = recordLive(realShaped(50))
+    const { start, end } = recordingSpan(recording)!
+    for (const from of [start, start + 23_456, start + 41_000]) {
+      const replay = replayFrom(recording, live, from)
+      playTo(replay, recording, end)
+      expect(seen(replay.state)).toEqual(seen(live))
+    }
   })
 })

@@ -31,7 +31,7 @@ const LOW = 2 ** 32
 
 /**
  * The events received in one stretch of about 10 s, starting with a Snapshot of the state just
- * before the first of them. The busy events are packed into typed arrays (10 bytes a Level),
+ * before the first of them. The busy events are packed into typed arrays (11 bytes a Level),
  * not kept as the objects or JSON they arrived as.
  */
 export interface Chunk {
@@ -51,8 +51,12 @@ export interface Chunk {
   levelEnd: Uint32Array
   bidEnd: Uint32Array
   levels: number
-  /** Ticks, which fit 32 bits (ADR 0011); a Trade is one Level. */
-  price: Int32Array
+  /**
+   * Ticks in 40 bits, low and high part (ADR 0011); a Trade is one Level. Real Books hold asks at
+   * 30,000,000.00 USD, 3e9 ticks, past 32 bits; 2^40 ticks is 10 billion USD.
+   */
+  priceLow: Uint32Array
+  priceHigh: Uint8Array
   /** Size units in 48 bits, low and high part: up to 2.8 million BTC at 1e-8. */
   sizeLow: Uint32Array
   sizeHigh: Uint16Array
@@ -93,7 +97,8 @@ function createChunk(id: number, start: number, snapshot: Snapshot): Chunk {
     levelEnd: new Uint32Array(EVENTS_AT_FIRST),
     bidEnd: new Uint32Array(EVENTS_AT_FIRST),
     levels: 0,
-    price: new Int32Array(LEVELS_AT_FIRST),
+    priceLow: new Uint32Array(LEVELS_AT_FIRST),
+    priceHigh: new Uint8Array(LEVELS_AT_FIRST),
     sizeLow: new Uint32Array(LEVELS_AT_FIRST),
     sizeHigh: new Uint16Array(LEVELS_AT_FIRST),
     others: [],
@@ -118,19 +123,23 @@ function trim(chunk: Chunk): void {
   chunk.time = chunk.time.slice(0, n)
   chunk.levelEnd = chunk.levelEnd.slice(0, n)
   chunk.bidEnd = chunk.bidEnd.slice(0, n)
-  chunk.price = chunk.price.slice(0, levels)
+  chunk.priceLow = chunk.priceLow.slice(0, levels)
+  chunk.priceHigh = chunk.priceHigh.slice(0, levels)
   chunk.sizeLow = chunk.sizeLow.slice(0, levels)
   chunk.sizeHigh = chunk.sizeHigh.slice(0, levels)
 }
 
 function pushLevels(chunk: Chunk, pairs: readonly number[]): void {
   const count = pairs.length / 2
-  chunk.price = grown(chunk.price, chunk.levels + count)
+  chunk.priceLow = grown(chunk.priceLow, chunk.levels + count)
+  chunk.priceHigh = grown(chunk.priceHigh, chunk.levels + count)
   chunk.sizeLow = grown(chunk.sizeLow, chunk.levels + count)
   chunk.sizeHigh = grown(chunk.sizeHigh, chunk.levels + count)
   for (let i = 0; i < pairs.length; i += 2) {
+    const price = pairs[i]!
     const size = pairs[i + 1]!
-    chunk.price[chunk.levels] = pairs[i]!
+    chunk.priceLow[chunk.levels] = price % LOW
+    chunk.priceHigh[chunk.levels] = Math.floor(price / LOW)
     chunk.sizeLow[chunk.levels] = size % LOW
     chunk.sizeHigh[chunk.levels] = Math.floor(size / LOW)
     chunk.levels += 1
@@ -208,6 +217,10 @@ export function recordingSpan(recording: Recording): { start: number; end: numbe
   return { start: Math.max(first.start, end - WINDOW_MS), end }
 }
 
+function priceAt(chunk: Chunk, l: number): number {
+  return chunk.priceHigh[l]! * LOW + chunk.priceLow[l]!
+}
+
 function sizeAt(chunk: Chunk, l: number): number {
   return chunk.sizeHigh[l]! * LOW + chunk.sizeLow[l]!
 }
@@ -226,7 +239,7 @@ function decode(chunk: Chunk, i: number): MarketEvent {
       receivedAt,
       market,
       tradeId: String(id),
-      price: chunk.price[from]!,
+      price: priceAt(chunk, from),
       size: sizeAt(chunk, from),
       side: kind === TRADE_BUY ? 'buy' : 'sell',
       time: receivedAt + chunk.time[i]!,
@@ -234,7 +247,7 @@ function decode(chunk: Chunk, i: number): MarketEvent {
   }
   const pairs = (start: number, end: number) => {
     const out: number[] = []
-    for (let l = start; l < end; l += 1) out.push(chunk.price[l]!, sizeAt(chunk, l))
+    for (let l = start; l < end; l += 1) out.push(priceAt(chunk, l), sizeAt(chunk, l))
     return out
   }
   const bidEnd = chunk.bidEnd[i]!
@@ -329,7 +342,8 @@ export function recordingBytes(recording: Recording): number {
       chunk.time,
       chunk.levelEnd,
       chunk.bidEnd,
-      chunk.price,
+      chunk.priceLow,
+      chunk.priceHigh,
       chunk.sizeLow,
       chunk.sizeHigh,
     ]) {

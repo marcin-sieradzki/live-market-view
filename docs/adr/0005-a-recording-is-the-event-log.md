@@ -9,4 +9,4 @@ The Recording is a rolling window of the last 5 minutes, held in memory only (Ma
 - Events are packed into typed arrays in 10-second chunks, each opening with a Snapshot. The oldest chunk is dropped only once a newer one starts, so the window holds between 5:00 and 5:10, and always starts at a Snapshot.
 - A Snapshot carries more than the Book: Stale, the Gap count, Session stats and seen trade ids, so a recorded Gap replays as Stale.
 - Heartbeats are not recorded. Candle backfill is kept outside the window and copied into Replay as live holds it.
-- 5 minutes at the measured load takes about 8 MB.
+- 5 minutes at the measured load takes about 9 MB (prices are 40-bit, because the real Book holds outlier asks near 30,000,000 USD).
