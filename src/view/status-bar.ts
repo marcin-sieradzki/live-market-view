@@ -87,13 +87,32 @@ export function attachModeText(element: HTMLElement | null): void {
   shownMode = ''
 }
 
-/** LIVE, REPLAY with its speed, or PAUSED; written at once, since a person just asked for it. */
-export function showMode(mode: 'live' | 'replay' | 'paused', speed: number): void {
-  const text = mode === 'live' ? 'LIVE' : mode === 'paused' ? 'PAUSED' : `REPLAY ${speed}x`
+type Mode = 'live' | 'replay' | 'paused'
+
+/** The mode's label: a Stress mode run plays a Recording, so it is never called LIVE. */
+export function modeText(mode: Mode, speed: number, stressLoad: number | null): string {
+  if (mode === 'paused') return 'PAUSED'
+  if (mode === 'replay') return `REPLAY ${speed}x`
+  return stressLoad === null ? 'LIVE' : `STRESS x${stressLoad}`
+}
+
+let shownModeOf: { mode: Mode; speed: number } = { mode: 'live', speed: 1 }
+let stressLoad: number | null = null
+
+/** LIVE, REPLAY with its speed, PAUSED or STRESS; written at once, since a person just asked. */
+export function showMode(mode: Mode, speed: number): void {
+  shownModeOf = { mode, speed }
+  const text = modeText(mode, speed, stressLoad)
   if (!modeElement || !modeLabel || text === shownMode) return
-  modeElement.dataset.mode = mode
+  modeElement.dataset.mode = mode === 'live' && stressLoad !== null ? 'replay' : mode
   modeLabel.textContent = text
   shownMode = text
+}
+
+/** Stress mode's load, or null outside it; the mode label names it. */
+export function showStressLoad(load: number | null): void {
+  stressLoad = load
+  showMode(shownModeOf.mode, shownModeOf.speed)
 }
 
 let recordingMs = -1

@@ -773,9 +773,13 @@ function placeLimit(
     if (why) return refuse(why)
   }
   const scale = scaleOf(data.increments!)
+  // A USD size buys at the price it trades at: a limit priced through the Book fills there.
+  const best = (side === 'buy' ? data.book.asks : data.book.bids).prices.at(-1)
+  const through = best !== undefined && (side === 'buy' ? best < price : best > price)
+  const sizedAt = through ? best : price
   const units =
     'usd' in size
-      ? Number((BigInt(size.usd) * scale.den) / (BigInt(price) * scale.num))
+      ? Number((BigInt(size.usd) * scale.den) / (BigInt(sizedAt) * scale.num))
       : size.units
   if (units <= 0) return refuse('This size is smaller than one size increment.')
   if ('units' in size) {

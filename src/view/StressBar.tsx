@@ -3,7 +3,9 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
 } from '@ui-sdk/react/segmented-control'
+import { useEffect } from 'react'
 import { STRESS_LOADS, type StressSettings } from '../session/protocol.ts'
+import { showStressLoad } from './status-bar.ts'
 import { useUi } from './ui-store.ts'
 
 type Switch = Exclude<keyof StressSettings, 'load'>
@@ -69,6 +71,11 @@ function Label({ children, id }: { children: string; id: string }) {
 export default function StressBar() {
   const stress = useUi((s) => s.stress)
   const setStress = useUi((s) => s.setStress)
+  const load = stress?.load ?? null
+  useEffect(() => {
+    showStressLoad(load)
+    return () => showStressLoad(null)
+  }, [load])
   if (!stress) return null
   return (
     <section

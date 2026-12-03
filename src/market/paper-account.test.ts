@@ -922,6 +922,31 @@ describe('the History of closed trades (seam 7)', () => {
     expect(account.history[2]).toMatchObject({ exit: 8000, pnl: usd(-10 - 0.05) })
   })
 
+  it('sizes a USD limit buy priced through the asks at the price it fills at, not its limit', () => {
+    const account = createPaperAccount()
+    // A slip of the keyboard: a limit of $1,000,000 against a $100 ask.
+    const result = placeLimitOrder(
+      account,
+      tight(),
+      { market: 'BTC-USD', side: 'buy', price: 100_000_000, size: { usd: usd(50) } },
+      0,
+    )
+    // $50 is 0.5 BTC at the 100.00 it fills at, not 0.00005 BTC at the limit.
+    expect(result).toMatchObject({ filled: true, size: BTC / 2, price: 10000 })
+  })
+
+  it('sizes a USD limit sell priced through the bids at the price it fills at, not its limit', () => {
+    const account = createPaperAccount()
+    const result = placeLimitOrder(
+      account,
+      tight(),
+      { market: 'BTC-USD', side: 'sell', price: 1, size: { usd: usd(50) } },
+      0,
+    )
+    // $50 at the 99.99 bid, rounded down to a size increment.
+    expect(result).toMatchObject({ filled: true, size: 50_005_000, price: 9999 })
+  })
+
   it('records a limit Order that closes a Position at its price, with the maker fee', () => {
     const account = createPaperAccount()
     const state = bookOf([9999, 10 * BTC], [10000, 10 * BTC])
