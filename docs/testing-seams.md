@@ -9,4 +9,6 @@ Tests cut in at these seams only. Each is fed from saved data, so no test calls 
 
 5. **Frame metrics**: frame timestamps, script times and message counts in, the status-bar numbers out (FPS, frame time, messages per second and per paint). Catches the measuring itself, which the README's numbers rest on.
 
+6. **Chart view**: the oldest and newest Candle, the plot width and pan or zoom input in, the visible range out. Catches zoom around a point, clamping and following Latest.
+
 Painters and the React shell are checked by Playwright journeys on Marcin's computer, not by unit tests: a unit test of canvas calls would test the implementation, not what the person sees.
