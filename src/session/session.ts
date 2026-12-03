@@ -12,6 +12,8 @@ import type {
   LimitOrder,
   MarketOrder,
   OrderResult,
+  Ticket,
+  TicketEstimate,
 } from '../market/paper-account.ts'
 import {
   createFrameUpdater,
@@ -68,6 +70,8 @@ export interface PaperDesk {
   /** Back to $10,000 with nothing open, and nothing of the old account kept. */
   reset(): void
   value(live: MarketState): AccountView
+  /** What the ticket's typed Order would get on the live Book now. */
+  estimate(ticket: Ticket, live: MarketState): TicketEstimate
   /**
    * A live market event, after market state took it: Trades fill resting limit Orders and Book
    * changes liquidate here (ADR 0017).
@@ -89,6 +93,10 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
   const live = createMarketState()
   // Trades on the live Feed only: Replay never feeds it (ADR 0017).
   let paper: PaperDesk | null = null
+  /** What the ticket has typed, estimated on every pull; null when the ticket wants none. */
+  let ticket: Ticket | null = null
+  /** The estimate last sent, as JSON: small, flat, and compared once a Frame. */
+  let sentEstimate: string | null = null
   const recording = createRecording()
   const received = { messages: 0, events: 0 }
   let updater = createFrameUpdater()
@@ -204,6 +212,10 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
       if (!paper) return { filled: false, reason: 'The Paper account is still loading.' }
       return command.do === 'exits' ? paper.exits(command, live) : paper.trade(command, live)
     },
+    /** The ticket's inputs, estimated against the live Book in each Frame update (ADR 0017). */
+    setTicket(next: Ticket | null): void {
+      ticket = next
+    },
     /** Reset to $10,000 (ADR 0017). */
     resetPaper(): void {
       paper?.reset()
@@ -224,6 +236,13 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
       let update = updater.take(replay ? replay.state : live, received, wanted, paper?.value(live))
       received.messages = 0
       received.events = 0
+      const estimate = paper && ticket ? paper.estimate(ticket, live) : null
+      const estimateJson = estimate && JSON.stringify(estimate)
+      if (estimateJson !== sentEstimate) {
+        update ??= { markets: {} }
+        update.estimate = estimate
+        sentEstimate = estimateJson
+      }
       const next = clock()
       if (next && !sameClock(next, sentClock)) {
         update ??= { markets: {} }

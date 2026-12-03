@@ -4,6 +4,7 @@ import {
   cancelOrder,
   closePosition,
   createPaperAccount,
+  estimateTicket,
   placeLimitOrder,
   placeMarketOrder,
   setExits,
@@ -108,6 +109,7 @@ export async function createPaperDesk({
       if (happened.length > 0) changed()
       return happened
     },
+    estimate: (ticket, live) => estimateTicket(account, live, ticket),
     reset() {
       account = createPaperAccount()
       changed()
