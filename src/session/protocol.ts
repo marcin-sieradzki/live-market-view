@@ -26,8 +26,9 @@ export type {
   Wanted,
 } from './frame-update.ts'
 export { REPLAY_SPEEDS } from './session.ts'
+export { RECORDING_FILE_EXTENSION } from './recording-file.ts'
 export type { ReplayCommand, ReplaySpeed } from './session.ts'
-export { STRESS_AFTER, STRESS_LOADS } from './stress.ts'
+export { STRESS_AFTER, STRESS_LOADS, stressSettingsFrom } from './stress.ts'
 export type { StressLoadRate, StressSettings } from './stress.ts'
 
 /**
@@ -52,6 +53,8 @@ export type ToWorker =
       /** The main thread restarted a dead worker: the Books are Stale until rebuilt. */
       restarted?: boolean
       faults?: FixtureFaults
+      /** Stress mode's Recording file, a URL on this site (`?recording=`); else the fixture minute. */
+      recording?: string
     }
   /** Each pull names the Market and tab the view shows, so the update carries only what they draw. */
   | { type: 'pull'; wanted: Wanted }
@@ -59,6 +62,14 @@ export type ToWorker =
   | { type: 'crash'; how: WorkerCrash }
   /** A transport bar control (ADR 0005). */
   | { type: 'replay'; command: ReplayCommand }
+  /** Asks for the Recording as a file (ADR 0005); answered with `recording`. */
+  | { type: 'export' }
+  /**
+   * Replays a Recording file, given as its bytes or a URL to fetch (`?recording=/run.lmvr`, for
+   * Stress mode, ADR 0008); answered with `loaded`.
+   */
+  | { type: 'load'; name: string; bytes: ArrayBuffer }
+  | { type: 'load'; name: string; url: string }
   /** Stress mode's load and switches changed (ADR 0008). */
   | { type: 'stress'; settings: StressSettings }
   /** Painting per message: the Market and tab to push updates for, as a pull would name them. */
@@ -83,3 +94,10 @@ export type FromWorker =
   /** Parsing on the main thread: the Stress Feed's connection opened, and one raw message on it. */
   | { type: 'stress-open' }
   | { type: 'raw'; text: string }
+  /** The exported Recording file's bytes. */
+  | { type: 'recording'; bytes: ArrayBuffer }
+  /**
+   * A Recording file was loaded and Replay shows it (Stress mode plays it, `stress`), or it could
+   * not be, and why.
+   */
+  | { type: 'loaded'; name: string; error?: string; stress?: true }

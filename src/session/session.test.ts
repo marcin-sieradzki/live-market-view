@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MarketEvent } from '../market/market-state.ts'
+import { decodeRecording } from './recording-file.ts'
 import { createSession } from './session.ts'
 
 const heartbeat: MarketEvent = { kind: 'heartbeat', seq: 1, receivedAt: 0, counter: 1 }
@@ -154,5 +155,63 @@ describe('Replay through the Session', () => {
     session.countMessage()
     session.receive(tradeAt(T0 + 11_000, 5))
     expect(session.takeFrameUpdate()?.stats).toEqual({ messages: 1, events: 1 })
+  })
+})
+
+describe('a Recording file in the Session', () => {
+  it('exports the Recording, and loading it replays that file from its start', async () => {
+    const { session: recorded } = sessionWithTrades(60)
+    const bytes = await recorded.exportRecording()
+    // Another Session, hours later, with live trades of its own.
+    let now = T0 + 7_200_000
+    const session = createSession({ now: () => now })
+    session.receive(tradeAt(now, 9999))
+    session.takeFrameUpdate()
+    session.load(await decodeRecording(bytes), 'btc.lmvr')
+    let update = session.takeFrameUpdate()
+    expect(update?.reset).toBe(true)
+    expect(update?.clock).toEqual({
+      source: 'replay',
+      file: 'btc.lmvr',
+      playing: true,
+      speed: 5,
+      start: T0,
+      end: T0 + 60_000,
+      playhead: T0,
+    })
+    expect(update?.markets['BTC-USD']?.lastPrice).toBe(1000)
+    now += 2_000
+    session.command({ do: 'seek', playhead: T0 + 30_500 })
+    update = session.takeFrameUpdate()
+    expect(update?.markets['BTC-USD']?.lastPrice).toBe(1030)
+  })
+
+  it('pauses at the end of a loaded file rather than going live', async () => {
+    const { session: recorded } = sessionWithTrades(60)
+    const saved = await decodeRecording(await recorded.exportRecording())
+    let now = T0 + 7_200_000
+    const session = createSession({ now: () => now })
+    session.load(saved, 'a.lmvr')
+    session.command({ do: 'speed', speed: 20 })
+    session.takeFrameUpdate()
+    now += 10_000
+    const update = session.takeFrameUpdate()
+    expect(update?.clock).toMatchObject({ source: 'replay', playing: false, playhead: T0 + 60_000 })
+    expect(update?.markets['BTC-USD']?.lastPrice).toBe(1060)
+  })
+
+  it('Back to live leaves the file and shows the live events recorded meanwhile', async () => {
+    const { session: recorded } = sessionWithTrades(60)
+    const saved = await decodeRecording(await recorded.exportRecording())
+    const now = T0 + 7_200_000
+    const session = createSession({ now: () => now })
+    session.load(saved, 'a.lmvr')
+    session.takeFrameUpdate()
+    session.receive(tradeAt(now, 4242))
+    session.command({ do: 'live' })
+    const update = session.takeFrameUpdate()
+    expect(update?.clock).toMatchObject({ source: 'live', end: now, playhead: now })
+    expect(update?.clock?.file).toBeUndefined()
+    expect(update?.markets['BTC-USD']?.lastPrice).toBe(4242)
   })
 })

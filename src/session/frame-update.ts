@@ -84,6 +84,8 @@ export interface FrameStats {
 /** Which market state the view is shown, and where the Recording and the Playhead are (ADR 0013). */
 export interface SessionClock {
   source: 'live' | 'replay'
+  /** The name of the Recording file Replay plays; absent for this Session's own Recording. */
+  file?: string
   /** False only while Replay is paused. */
   playing: boolean
   /** Replay's speed: 1, 5 or 20. */

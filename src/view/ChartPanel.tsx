@@ -16,6 +16,7 @@ import {
   zoomIn,
   zoomOut,
 } from './chart.ts'
+import { RecordingFiles } from './RecordingFiles.tsx'
 import { sendReplay } from './replay-commands.ts'
 import { TransportBar } from './TransportBar.tsx'
 import { useUi } from './ui-store.ts'
@@ -149,6 +150,7 @@ export function ChartPanel() {
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-hair p-1.5">
         <IntervalControl />
         <ReplayToggle />
+        <RecordingFiles />
         <ViewControls />
       </div>
       <div className="relative min-h-0 flex-1">

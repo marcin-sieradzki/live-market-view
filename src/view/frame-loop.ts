@@ -28,6 +28,7 @@ import { createFrameMetrics, recordFrame, watchLongFrames } from './metrics.ts'
 import { readPalette, type Palette } from './palette.ts'
 import { replayClock } from './replay-clock.ts'
 import { connectReplay, flushSeek } from './replay-commands.ts'
+import { connectRecordingFiles, saveRecording } from './recording-files.ts'
 import {
   paintStatusBar,
   readStatusPalette,
@@ -94,7 +95,12 @@ function typing(target: EventTarget | null): boolean {
  * straight into the DOM, and asks the worker for the next Frame update after each Frame (ADR 0010).
  * It never touches React state or class names (ADR 0015).
  */
-export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
+export function startFrameLoop(
+  feed: FeedChoice,
+  faults?: FixtureFaults,
+  /** A Recording file to replay from the start, for Stress mode (`?recording=`, ADR 0008). */
+  recordingUrl?: string,
+) {
   const markets = {} as Record<MarketId, Painted>
   const forget = () => {
     for (const market of MARKETS) {
@@ -193,7 +199,7 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
   let sentStress: StressSettings | null = null
   let sentWanted = ''
   let stressIncrements: Record<MarketId, Increments> | null = null
-  let mainParser: import('../stress/main-thread.ts').MainThreadParser | null = null
+  let mainParser: import('../stress/stress-main-thread.ts').MainThreadParser | null = null
   let loadingParser = false
 
   const syncParser = () => {
@@ -205,7 +211,7 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
     if (!main || mainParser || loadingParser || !stressIncrements) return
     loadingParser = true
     const increments = stressIncrements
-    void import('../stress/main-thread.ts').then(({ parseOnMainThread }) => {
+    void import('../stress/stress-main-thread.ts').then(({ parseOnMainThread }) => {
       loadingParser = false
       if (sentStress?.parse !== 'main' || mainParser) return
       mainParser = parseOnMainThread(increments, (message) => worker.postMessage(message))
@@ -224,8 +230,24 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
   }
 
   const receive = (message: MessageEvent<FromWorker>) => {
-    const t0 = performance.now()
     const data = message.data
+    if (data.type === 'recording') return saveRecording(data.bytes)
+    if (data.type === 'loaded') {
+      const { setReplay, setFileError } = useUi.getState()
+      if (data.error) {
+        setFileError(`${data.name} could not be loaded: ${data.error}`)
+        announce([`${data.name} could not be loaded.`])
+      } else if (data.stress) {
+        setFileError(null)
+        announce([`Stress mode plays ${data.name}.`])
+      } else {
+        setFileError(null)
+        setReplay({ replaying: true, playing: true })
+        announce([`Replaying ${data.name}.`])
+      }
+      return
+    }
+    const t0 = performance.now()
     switch (data.type) {
       case 'update': {
         if (data.pushed) pulledAt = t0
@@ -262,7 +284,14 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
       restart()
     }
     // A restarted worker starts the fixture again without its faults, so it can recover.
-    const start: ToWorker = { type: 'start', feed, restarted, faults: restarted ? {} : faults }
+    const start: ToWorker = {
+      type: 'start',
+      feed,
+      restarted,
+      faults: restarted ? {} : faults,
+      // Stress mode plays the file itself rather than replaying it.
+      recording: feed === 'stress' ? recordingUrl : undefined,
+    }
     worker.postMessage(start)
     pulling = false
     // A restarted worker plays Stress mode from scratch: its settings go over again.
@@ -271,6 +300,11 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
     stressIncrements = null
     sentStress = null
     connectReplay((command) => worker.postMessage({ type: 'replay', command } satisfies ToWorker))
+    connectRecordingFiles((message, transfer = []) => worker.postMessage(message, transfer))
+    if (recordingUrl && feed !== 'stress') {
+      const name = recordingUrl.split('/').pop() || recordingUrl
+      worker.postMessage({ type: 'load', name, url: recordingUrl } satisfies ToWorker)
+    }
   }
 
   // The main thread watches the worker and restarts it when it dies (ADR 0007). The Recording

@@ -14,6 +14,8 @@ interface UiState {
   replaying: boolean
   playing: boolean
   speed: ReplaySpeed
+  /** Why the last Recording file could not be loaded, until another one loads. */
+  fileError: string | null
   /** The chart is at Latest, following new Candles; set by the chart's view (chart.ts). */
   following: boolean
   /** Stress mode's load and switches (ADR 0008); null outside Stress mode (`?stress=1`). */
@@ -24,6 +26,7 @@ interface UiState {
   chooseTheme(theme: Theme): void
   setReplay(replay: Partial<Pick<UiState, 'replaying' | 'playing' | 'speed'>>): void
   setStress(change: Partial<StressSettings>): void
+  setFileError(error: string | null): void
 }
 
 const start = initialTheme()
@@ -38,6 +41,7 @@ export const useUi = create<UiState>()((set) => ({
   replaying: false,
   playing: true,
   speed: 5,
+  fileError: null,
   following: true,
   stress: null,
   setMarket: (market) => set({ market }),
@@ -50,6 +54,7 @@ export const useUi = create<UiState>()((set) => ({
   },
   setReplay: (replay) => set(replay),
   setStress: (change) => set((s) => (s.stress ? { stress: { ...s.stress, ...change } } : {})),
+  setFileError: (fileError) => set({ fileError }),
 }))
 
 onSystemTheme((theme) => {

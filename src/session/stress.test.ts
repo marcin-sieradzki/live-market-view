@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { applyEvent, createMarketState, type MarketEvent } from '../market/market-state.ts'
 import { createRecording, record } from './recording.ts'
-import { stressLoad } from './stress.ts'
+import { stressLoad, stressSettingsFrom } from './stress.ts'
 
 const T0 = 1_796_280_480_000
 const INC = { price: '0.01', size: '0.00000001' }
@@ -91,5 +91,18 @@ describe('the Stress load made from a Recording', () => {
       expect.objectContaining({ kind: 'book', snapshot: true, market: 'BTC-USD' }),
     ])
     expect(first.events[0]).toMatchObject({ bids: [4_999_990, 5], asks: [5_000_010, 7] })
+  })
+})
+
+describe('Stress settings named in the address', () => {
+  it('opens on the load and "before" switches named, the rest on their "after"', () => {
+    const params = new URLSearchParams('stress=1&load=50&paint=message&book=every&parse=gpu')
+    expect(stressSettingsFrom((name) => params.get(name))).toEqual({
+      load: 50,
+      paint: 'message',
+      chart: 'layers',
+      book: 'every',
+      parse: 'worker',
+    })
   })
 })

@@ -34,7 +34,7 @@ const LOW = 2 ** 32
  * before the first of them. The busy events are packed into typed arrays (11 bytes a Level),
  * not kept as the objects or JSON they arrived as.
  */
-interface Chunk {
+export interface Chunk {
   id: number
   /** Receive time of the first event, when the Snapshot was taken. */
   start: number

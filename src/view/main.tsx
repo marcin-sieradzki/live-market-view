@@ -8,7 +8,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App.tsx'
 import { startFrameLoop } from './frame-loop.ts'
-import { STRESS_AFTER, type StressSettings } from '../session/protocol.ts'
+import { stressSettingsFrom, type StressSettings } from '../session/protocol.ts'
 import { breakPanel } from './test-hooks.ts'
 import { useUi } from './ui-store.ts'
 
@@ -16,13 +16,27 @@ const params = new URLSearchParams(location.search)
 /** `?stress=1` plays a Recording at a fixed load with Stress mode's switches (ADR 0008). */
 const stress = params.get('stress') === '1'
 const feed = stress ? 'stress' : params.get('feed') === 'fixture' ? 'fixture' : 'live'
-if (stress) useUi.setState({ stress: STRESS_AFTER })
+if (stress) useUi.setState({ stress: stressSettingsFrom((name) => params.get(name)) })
 /** Seconds into the fixture, or undefined. */
 const seconds = (name: string) => {
   const value = Number(params.get(name) ?? NaN)
   return Number.isFinite(value) ? value : undefined
 }
-const loop = startFrameLoop(feed, { gapAt: seconds('gap'), silenceAt: seconds('silence') })
+/** A Recording file's URL from `?recording=`, only on this site. */
+function sameOrigin(value: string | null): string | undefined {
+  if (!value) return undefined
+  try {
+    const url = new URL(value, location.href)
+    return url.origin === location.origin ? url.href : undefined
+  } catch {
+    return undefined
+  }
+}
+const loop = startFrameLoop(
+  feed,
+  { gapAt: seconds('gap'), silenceAt: seconds('silence') },
+  sameOrigin(params.get('recording')),
+)
 
 // Hooks for Playwright to break a panel or the worker; only with the fixture Feed, or in dev.
 if (feed === 'fixture' || import.meta.env.DEV) {

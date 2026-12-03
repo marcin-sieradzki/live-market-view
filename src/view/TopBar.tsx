@@ -65,7 +65,7 @@ export function TopBar() {
           data-stat="pill"
           data-direction="flat"
           data-tick="up"
-          className="price-pill group flex items-baseline gap-2.5 rounded-[10px] px-2.5 py-1"
+          className="price-pill group flex items-baseline gap-2.5 rounded-[10px] px-2.5 pt-0.5 pb-1.5"
         >
           <span className="sr-only">Last price</span>
           <span

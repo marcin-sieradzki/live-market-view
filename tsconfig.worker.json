@@ -6,5 +6,12 @@
     "lib": ["ES2023", "WebWorker"],
     "types": []
   },
-  "include": ["src/feed", "src/market", "src/session", "src/stress", "src/worker.ts", "src/env.d.ts"]
+  "include": [
+    "src/feed",
+    "src/market",
+    "src/session",
+    "src/stress",
+    "src/worker.ts",
+    "src/env.d.ts"
+  ]
 }

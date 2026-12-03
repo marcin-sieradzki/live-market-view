@@ -43,7 +43,7 @@ function instantClock(start: number) {
  * Records the fixture minute (`fixtures/coinbase-60s.ndjson`) through the real adapter into a
  * Recording, as live would have, with the fixture's 1m Candles as its backfill. Stress mode plays
  * this when no Recording file is loaded; a loaded file (ticket #9) replaces it, see
- * `stressRecording` in worker-stress.ts.
+ * `stressRecording` in stress-worker.ts.
  */
 export async function recordFixture(fixtureText: string, candlesText: string): Promise<Recording> {
   const firstLine = fixtureText.slice(0, fixtureText.indexOf('\t'))

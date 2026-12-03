@@ -9,7 +9,8 @@ import { startFeed, type Connect } from './feed/feed.ts'
 import { connectFixture, fixtureExchange, realSchedule } from './feed/fixture.ts'
 import { FALLBACK_INCREMENTS, loadIncrements } from './feed/increments.ts'
 import { COINBASE_URL, connectSocket } from './feed/socket.ts'
-import type { FromWorker, ToWorker } from './session/protocol.ts'
+import type { FromWorker, StressSettings, ToWorker } from './session/protocol.ts'
+import { decodeRecording } from './session/recording-file.ts'
 import { createSession } from './session/session.ts'
 
 declare const self: DedicatedWorkerGlobalScope
@@ -17,16 +18,36 @@ declare const self: DedicatedWorkerGlobalScope
 const session = createSession()
 let feed: ToWorker & { type: 'start' } = { type: 'start', feed: 'live' }
 /** Stress mode's player, loaded only with `?stress=1` (ADR 0008). */
-let stress: import('./stress/worker-stress.ts').StressWorker | null = null
+let stress: import('./stress/stress-worker.ts').StressWorker | null = null
 /** Stress messages that came before the player was ready; the latest settings win. */
 const early: ToWorker[] = []
 
+/** The Stress settings last received, for a player started again on a newly loaded file. */
+let stressSettings: StressSettings | null = null
+
 const post = (message: FromWorker) => self.postMessage(message)
 
-async function startStressMode() {
-  const { startStress, stressRecording } = await import('./stress/worker-stress.ts')
-  const recording = await stressRecording(fixtureUrl, candlesFixtureUrl)
-  stress = startStress({ session, post, recording })
+/**
+ * Stress mode plays a Recording file (`?recording=`, or one loaded later) when there is one, and
+ * otherwise the fixture minute recorded in-process (ADR 0008).
+ */
+async function startStressMode(file?: { name: string; bytes: ArrayBuffer }) {
+  const { startStress, fixtureRecording } = await import('./stress/stress-worker.ts')
+  let recording = file ? undefined : await fixtureRecording(fixtureUrl, candlesFixtureUrl)
+  if (file) {
+    try {
+      recording = (await decodeRecording(file.bytes)).recording
+      post({ type: 'loaded', name: file.name, stress: true })
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error)
+      post({ type: 'loaded', name: file.name, error: why })
+      if (stress) return
+      recording = await fixtureRecording(fixtureUrl, candlesFixtureUrl)
+    }
+  }
+  stress?.stop()
+  stress = startStress({ session, post, recording: recording! })
+  if (stressSettings) stress.settings(stressSettings)
   for (const message of early.splice(0)) onStressMessage(message)
 }
 
@@ -35,7 +56,7 @@ function onStressMessage(data: ToWorker): void {
     early.push(data)
     return
   }
-  if (data.type === 'stress') stress.settings(data.settings)
+  if (data.type === 'stress') stress.settings((stressSettings = data.settings))
   else if (data.type === 'wanted') stress.wanted(data.wanted)
   else if (data.type === 'stress-connect') stress.connectMain()
   else if (data.type === 'stress-disconnect') stress.disconnectMain()
@@ -44,7 +65,10 @@ function onStressMessage(data: ToWorker): void {
 
 async function start(choice: ToWorker & { type: 'start' }) {
   feed = choice
-  if (choice.feed === 'stress') return startStressMode()
+  if (choice.feed === 'stress') {
+    if (!choice.recording) return startStressMode()
+    return startStressMode(await fileFrom(choice.recording))
+  }
   let connect: Connect
   let exchange: typeof fetch = fetch
   let increments = FALLBACK_INCREMENTS
@@ -96,10 +120,45 @@ async function start(choice: ToWorker & { type: 'start' }) {
   }
 }
 
+async function exportRecording() {
+  const { buffer } = await session.exportRecording()
+  self.postMessage({ type: 'recording', bytes: buffer as ArrayBuffer } satisfies FromWorker, [
+    buffer,
+  ])
+}
+
+/** A Recording file's bytes, from a URL on this site. */
+async function fetchFile(url: string): Promise<ArrayBuffer> {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`${url} answered ${response.status}.`)
+  return response.arrayBuffer()
+}
+
+/** Stress mode's file from `?recording=`; empty bytes, which fail to decode, when unreachable. */
+async function fileFrom(url: string): Promise<{ name: string; bytes: ArrayBuffer }> {
+  const name = url.split('/').pop() || url
+  return { name, bytes: await fetchFile(url).catch(() => new ArrayBuffer(0)) }
+}
+
+async function load(data: ToWorker & { type: 'load' }) {
+  try {
+    const bytes = 'url' in data ? await fetchFile(data.url) : data.bytes
+    // In Stress mode a loaded file becomes the load it plays, not a Replay.
+    if (feed.feed === 'stress') return startStressMode({ name: data.name, bytes })
+    session.load(await decodeRecording(bytes), data.name)
+    self.postMessage({ type: 'loaded', name: data.name } satisfies FromWorker)
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error)
+    self.postMessage({ type: 'loaded', name: data.name, error: why } satisfies FromWorker)
+  }
+}
+
 self.onmessage = (message: MessageEvent<ToWorker>) => {
   const data = message.data
   if (data.type === 'start') void start(data)
   else if (data.type === 'replay') session.command(data.command)
+  else if (data.type === 'export') void exportRecording()
+  else if (data.type === 'load') void load(data)
   else if (data.type === 'pull') {
     stress?.wanted(data.wanted)
     const update = session.takeFrameUpdate(data.wanted)

@@ -12,10 +12,10 @@ import { STRESS_AFTER, stressLoad } from '../session/stress.ts'
 import { recordFixture } from './fixture-recording.ts'
 
 /**
- * The Recording Stress mode plays (ADR 0008). Until a Recording file can be loaded (ticket #9),
- * it is the fixture minute recorded in-process; a loaded file's Recording goes here instead.
+ * The Recording Stress mode plays when no Recording file is given (ADR 0008): the fixture minute,
+ * recorded in-process. A file from `?recording=` or the load button replaces it (src/worker.ts).
  */
-export async function stressRecording(fixtureUrl: string, candlesUrl: string): Promise<Recording> {
+export async function fixtureRecording(fixtureUrl: string, candlesUrl: string): Promise<Recording> {
   const [fixture, candles] = await Promise.all(
     [fixtureUrl, candlesUrl].map(async (url) => (await fetch(url)).text()),
   )
@@ -48,13 +48,14 @@ export function startStress({ session, post, recording }: StressWorkerOptions) {
     { schedule: realSchedule, now: Date.now, load: STRESS_AFTER.load },
   )
   let settings = STRESS_AFTER
+  let stopped = false
   let wanted: Wanted | undefined
   let workerFeed: Feed | null = null
   let relay: Connection | null = null
 
   /** After each Feed message: painting per message gets its Frame update now. */
   const afterMessage = () => {
-    if (settings.paint !== 'message') return
+    if (stopped || settings.paint !== 'message') return
     const update = session.takeFrameUpdate(wanted)
     if (update) post({ type: 'update', update, pushed: true })
   }
@@ -114,6 +115,12 @@ export function startStress({ session, post, recording }: StressWorkerOptions) {
       })
     },
     disconnectMain: closeRelay,
+    /** Stops playing, for a newly loaded Recording to take over. */
+    stop() {
+      stopParsingHere()
+      closeRelay()
+      stopped = true
+    },
     /** Events from the main thread's adapter; `fromMessage` when read from one raw message. */
     events(events: MarketEvent[], fromMessage: boolean) {
       if (fromMessage) session.countMessage()

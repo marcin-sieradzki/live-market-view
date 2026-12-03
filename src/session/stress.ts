@@ -78,3 +78,26 @@ export function stressLoad(recording: Recording): StressLoad {
   }
   return { messages, period: span.end - span.start, increments, backfill: recording.backfill }
 }
+
+const CHOICES: { [K in Exclude<keyof StressSettings, 'load'>]: readonly StressSettings[K][] } = {
+  paint: ['message', 'frame'],
+  chart: ['whole', 'layers'],
+  book: ['every', 'changed'],
+  parse: ['main', 'worker'],
+}
+
+/**
+ * Stress settings named in the page's address (`?stress=1&load=50&paint=message`), so one run can
+ * open on any load and switches; anything missing or unknown stays on its "after".
+ */
+export function stressSettingsFrom(get: (name: string) => string | null): StressSettings {
+  const settings = { ...STRESS_AFTER }
+  const load = STRESS_LOADS.find((l) => String(l) === get('load'))
+  if (load) settings.load = load
+  for (const key of Object.keys(CHOICES) as (keyof typeof CHOICES)[]) {
+    const value = get(key)
+    const choice = CHOICES[key].find((c) => c === value)
+    if (choice) Object.assign(settings, { [key]: choice })
+  }
+  return settings
+}
