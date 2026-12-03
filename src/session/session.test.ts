@@ -356,3 +356,72 @@ describe('Take-profit and Stop-loss through the Session (ADR 0017)', () => {
     expect(session.takeFrameUpdate()?.account?.positions[0]).toMatchObject({ takeProfit: null })
   })
 })
+
+describe('trading while Replay is shown (ADR 0017)', () => {
+  const BTC = 100_000_000
+  const book = (seq: number, bid: number, ask: number): MarketEvent => ({
+    kind: 'book',
+    seq,
+    receivedAt: T0 + seq,
+    market: 'BTC-USD',
+    snapshot: true,
+    bids: [bid, 10 * BTC],
+    asks: [ask, 10 * BTC],
+  })
+
+  async function replaying() {
+    const session = createSession({ now: () => T0 })
+    session.receive({
+      kind: 'increments',
+      receivedAt: T0,
+      market: 'BTC-USD',
+      increments: { price: '0.01', size: '0.00000001' },
+    })
+    session.receive(book(1, 9999, 10000))
+    session.receive(tradeAt(T0 + 2, 10000))
+    session.attachPaper(await createPaperDesk({ storage: null }))
+    return session
+  }
+
+  it('refuses new Orders while Replay is shown, and takes them again Back to live', async () => {
+    const session = await replaying()
+    session.command({ do: 'enter' })
+    const order = { market: 'BTC-USD', side: 'buy', size: { usd: 100_000_000 } } as const
+    expect(session.trade({ do: 'order', ...order })).toEqual({
+      filled: false,
+      reason: 'Trading is off during Replay: go Back to live to trade.',
+    })
+    expect(session.trade({ do: 'limit', price: 9900, ...order })).toMatchObject({
+      filled: false,
+      reason: 'Trading is off during Replay: go Back to live to trade.',
+    })
+    session.command({ do: 'live' })
+    expect(session.trade({ do: 'order', ...order })).toMatchObject({ filled: true })
+  })
+
+  it('still fires a live Stop-loss on a live Trade while Replay is shown', async () => {
+    const session = await replaying()
+    session.trade({
+      do: 'order',
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: 100_000_000 },
+      stopLoss: 9500,
+    })
+    session.command({ do: 'enter' })
+    expect(session.takeFrameUpdate()?.clock?.source).toBe('replay')
+    session.receive(book(3, 9400, 9401))
+    session.receive(tradeAt(T0 + 4, 9450))
+    const update = session.takeFrameUpdate()
+    expect(update?.clock?.source ?? 'replay').toBe('replay')
+    expect(update?.account?.positions).toEqual([])
+  })
+
+  it('sends the account again when a Position\u2019s prices pause for a Stale Book', async () => {
+    const session = await replaying()
+    session.trade({ do: 'order', market: 'BTC-USD', side: 'buy', size: { usd: 100_000_000 } })
+    expect(session.takeFrameUpdate()?.account?.positions[0]?.paused).toBeUndefined()
+    session.receive({ kind: 'stale', receivedAt: T0 + 5, reason: 'gap' })
+    expect(session.takeFrameUpdate()?.account?.positions[0]).toMatchObject({ paused: true })
+  })
+})

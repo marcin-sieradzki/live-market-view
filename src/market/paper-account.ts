@@ -160,6 +160,11 @@ export interface PositionValue {
   liquidation: number | null
   takeProfit: number | null
   stopLoss: number | null
+  /**
+   * Set while the Market's Book is Stale: its prices are paused, and no Fill, Take-profit,
+   * Stop-loss or Liquidation happens on it until the Book is rebuilt (ADR 0007).
+   */
+  paused?: true
 }
 
 /** A Position the account closed by itself, for the History tab and an announcement. */
@@ -834,6 +839,7 @@ export function valueAccount(account: PaperAccount, state: MarketState): Account
       liquidation,
       takeProfit: position.takeProfit ?? null,
       stopLoss: position.stopLoss ?? null,
+      ...(data.book.stale ? { paused: true as const } : {}),
     })
   }
   for (const order of account.orders) held += order.reserved

@@ -551,6 +551,15 @@ describe('Liquidation', () => {
       { reason: 'liquidation', price: 9040 },
     ])
   })
+
+  it('marks a Position\u2019s prices paused while its Book is Stale, and not once it is rebuilt', () => {
+    const { account, state } = leveragedLong()
+    expect(valueAccount(account, state).positions[0]?.paused).toBeUndefined()
+    applyEvent(state, { kind: 'stale', receivedAt: 1, reason: 'gap' })
+    expect(valueAccount(account, state).positions[0]).toMatchObject({ paused: true })
+    feedBook(account, state, [9990, 10 * BTC], [9991, 10 * BTC])
+    expect(valueAccount(account, state).positions[0]?.paused).toBeUndefined()
+  })
 })
 
 describe('Take-profit and Stop-loss on the Paper account', () => {
