@@ -6,7 +6,7 @@
 // Needs a browser, so it runs on Marcin's computer and is not part of `npm run check`.
 // `npm run journey` builds first. SHOTS=<dir> also saves screenshots there.
 // The functions passed to page.evaluate run in the page.
-/* global document, window */
+/* global document, window, CanvasRenderingContext2D */
 import { chromium } from 'playwright'
 import { preview } from 'vite'
 
@@ -30,6 +30,20 @@ async function open(width, height, theme) {
     deviceScaleFactor: 1,
     colorScheme: theme,
     hasTouch: width < 768,
+  })
+  // Each Position or Order line's text, where the chart last drew it: the x it was drawn at,
+  // less half or all of its width when centred or right-aligned (the left edge on the canvas).
+  await page.addInitScript(() => {
+    const drawn = (window.__lineTexts = new Map())
+    const fillText = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, ...rest) {
+      if (/^(Long|Short|Take-profit|Stop-loss|Liquidation|ENTRY|TP|SL|LIQ)\b/.test(text)) {
+        const width = this.measureText(text).width
+        const shift = { center: width / 2, right: width, end: width }[this.textAlign] ?? 0
+        drawn.set(text, Math.round(x - shift))
+      }
+      return fillText.call(this, text, x, y, ...rest)
+    }
   })
   const errors = []
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
@@ -117,6 +131,22 @@ for (const theme of ['light', 'dark']) {
     check(await actionsInView(page), `${theme} 1280: Edit and Close in view`)
     check(await noSideScroll(page), `${theme} 1280: the panel does not scroll sideways`)
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/${theme}-1280.png` })
+    // The Position's lines sit where they sat once the pointer hovers the chart (crosshair on).
+    const lineTexts = () => page.evaluate(() => Object.fromEntries(window.__lineTexts))
+    await page.mouse.move(5, 5)
+    await page.waitForTimeout(300)
+    const unhovered = await lineTexts()
+    const chart = await page.getByRole('img', { name: /^Candlestick chart/ }).boundingBox()
+    await page.mouse.move(chart.x + chart.width / 2, chart.y + chart.height / 3)
+    await page.waitForTimeout(300)
+    const hovered = await lineTexts()
+    check(
+      Object.keys(unhovered).some((text) => text.startsWith('Long') || text.startsWith('Short')) &&
+        JSON.stringify(hovered) === JSON.stringify(unhovered),
+      `${theme} 1280: hovering the chart leaves the line labels and tags in place ${JSON.stringify({ unhovered, hovered })}`,
+    )
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/${theme}-1280-hover.png` })
+    await page.mouse.move(5, 5)
     // A resting limit Order, far below the market, for the Orders tab.
     await page.getByRole('radio', { name: 'Limit' }).click()
     await page.getByRole('radio', { name: /^Buy/ }).click()
