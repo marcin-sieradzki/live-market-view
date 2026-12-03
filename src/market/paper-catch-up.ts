@@ -68,7 +68,7 @@ export function catchUp(
       if (to === at) continue
       const down = to < at
       for (;;) {
-        const next = nextTrigger(account, market, increments, candle, down, to, stuck, at)
+        const next = nextTrigger(account, { market, increments, candle, down, at, to, stuck })
         if (!next) break
         const happened = next.fire()
         if (happened) out.push({ ...happened, at: candle.start })
@@ -81,15 +81,21 @@ export function catchUp(
 }
 
 /** The first price the path from `at` to `to` reaches, of all the account's in this Market. */
+/** One move along a Candle's price path, from `at` to `to`. */
+interface Move {
+  market: MarketId
+  increments: Increments
+  candle: Candle
+  down: boolean
+  at: number
+  to: number
+  /** Resting Orders that could not fill in this Candle. */
+  stuck: Set<RestingOrder>
+}
+
 function nextTrigger(
   account: PaperAccount,
-  market: MarketId,
-  increments: Increments,
-  candle: Candle,
-  down: boolean,
-  to: number,
-  stuck: Set<RestingOrder>,
-  at: number,
+  { market, increments, candle, down, at, to, stuck }: Move,
 ): Trigger | null {
   const triggers: Trigger[] = []
   // Reached by a move down to `to` (at or below `price`), or up to it (at or above).

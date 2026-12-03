@@ -36,24 +36,25 @@ function sameKind(a: unknown, b: unknown): boolean {
   return typeof a === typeof b
 }
 
-const isMoney = (value: unknown): value is number => Number.isSafeInteger(value)
+/** Money, sizes, ticks, ids and times are all whole numbers a double holds exactly. */
+const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value)
 
 /** A Take-profit or Stop-loss: unset (none, or saved before they existed) or a price in ticks. */
-const isPrice = (value: unknown) => value == null || (isMoney(value) && value > 0)
+const isPrice = (value: unknown) => value == null || (isSafeInteger(value) && value > 0)
 
 function isPosition(value: unknown): boolean {
   return (
     isRecord(value) &&
     (value.side === 'long' || value.side === 'short') &&
-    isMoney(value.size) &&
+    isSafeInteger(value.size) &&
     (value.size as number) > 0 &&
-    isMoney(value.cost) &&
-    isMoney(value.margin) &&
-    isMoney(value.leverage) &&
+    isSafeInteger(value.cost) &&
+    isSafeInteger(value.margin) &&
+    isSafeInteger(value.leverage) &&
     (value.leverage as number) >= 1 &&
     isPrice(value.takeProfit) &&
     isPrice(value.stopLoss) &&
-    (value.fees === undefined || isMoney(value.fees))
+    (value.fees === undefined || isSafeInteger(value.fees))
   )
 }
 
@@ -65,7 +66,7 @@ function isClosedTrade(value: unknown): value is ClosedTrade {
     REASONS.includes(value.reason) &&
     (MARKETS as readonly unknown[]).includes(value.market) &&
     (value.side === 'long' || value.side === 'short') &&
-    ['size', 'entry', 'exit', 'fees', 'pnl', 'at'].every((key) => isMoney(value[key]))
+    ['size', 'entry', 'exit', 'fees', 'pnl', 'at'].every((key) => isSafeInteger(value[key]))
   )
 }
 
@@ -74,7 +75,7 @@ function readStats(saved: Record<string, unknown>): TradeStats {
   const stats = createStats()
   for (const key of Object.keys(stats) as (keyof TradeStats)[]) {
     const value = saved[key]
-    if (isMoney(value) || (value === null && stats[key] === null))
+    if (isSafeInteger(value) || (value === null && stats[key] === null))
       Object.assign(stats, { [key]: value })
   }
   return stats
@@ -83,17 +84,17 @@ function readStats(saved: Record<string, unknown>): TradeStats {
 function isOrder(value: unknown, nextId: number): boolean {
   return (
     isRecord(value) &&
-    isMoney(value.id) &&
+    isSafeInteger(value.id) &&
     (value.id as number) > 0 &&
     (value.id as number) < nextId &&
     (MARKETS as readonly string[]).includes(value.market as string) &&
     (value.side === 'buy' || value.side === 'sell') &&
-    isMoney(value.size) &&
+    isSafeInteger(value.size) &&
     (value.size as number) > 0 &&
-    isMoney(value.price) &&
+    isSafeInteger(value.price) &&
     (value.price as number) > 0 &&
-    isMoney(value.placedAt) &&
-    isMoney(value.reserved) &&
+    isSafeInteger(value.placedAt) &&
+    isSafeInteger(value.reserved) &&
     (value.reserved as number) >= 0
   )
 }
@@ -111,7 +112,7 @@ export function restoreAccount(saved: unknown): { account: PaperAccount; savedAt
     if (!(key in stored)) account[key] = value
     else if (!sameKind(stored[key], value)) return null
   }
-  if (!isMoney(account.balance)) return null
+  if (!isSafeInteger(account.balance)) return null
   const positions = account.positions as Record<string, unknown>
   for (const [market, position] of Object.entries(positions)) {
     if (!(MARKETS as readonly string[]).includes(market) || !isPosition(position)) return null
@@ -119,9 +120,9 @@ export function restoreAccount(saved: unknown): { account: PaperAccount; savedAt
   // A closed trade this release can't read is left out of the History rather than losing it all.
   account.history = (account.history as unknown[]).filter(isClosedTrade)
   account.stats = readStats(account.stats as Record<string, unknown>)
-  if (!isMoney(account.nextOrderId)) return null
+  if (!isSafeInteger(account.nextOrderId)) return null
   const nextId = account.nextOrderId as number
   if (!(account.orders as unknown[]).every((order) => isOrder(order, nextId))) return null
-  const savedAt = isMoney(saved.savedAt) ? saved.savedAt : 0
+  const savedAt = isSafeInteger(saved.savedAt) ? saved.savedAt : 0
   return { account: account as unknown as PaperAccount, savedAt }
 }

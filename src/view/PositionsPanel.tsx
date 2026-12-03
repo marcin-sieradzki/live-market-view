@@ -109,7 +109,7 @@ function OrderRow({ onCancel }: { onCancel(row: HTMLElement | null): void }) {
           data-part="cancel"
           onClick={(event) => onCancel(event.currentTarget.closest('tr'))}
           aria-label="Cancel this Order"
-          className="h-[26px] rounded-[8px] border-0 bg-raise px-2.5 text-[12px] font-medium text-fg shadow-[inset_0_0_0_1px_var(--hair)]"
+          className={MINI}
         >
           Cancel
         </Button>

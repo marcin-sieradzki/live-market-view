@@ -368,9 +368,22 @@ function priceUnitsOfFirst(fills: Walk['fills'], units: number): bigint {
   return total
 }
 
-function refuse(reason: string): OrderResult & { filled: false } {
+type Refusal = { filled: false; reason: string }
+
+function refuse(reason: string): Refusal {
   return { filled: false, reason }
 }
+
+/** A refused Fill: nothing changed. */
+function refused(reason: string): Filled {
+  return { result: refuse(reason), realised: 0, returned: 0, opened: 0, best: 0 }
+}
+
+/** The Position an Order on this side opens or adds to. */
+export const positionSideOf = (side: OrderSide): PositionSide => (side === 'buy' ? 'long' : 'short')
+
+/** The Order side that closes a Position. */
+const closingSideOf = (position: Position): OrderSide => (position.side === 'long' ? 'sell' : 'buy')
 
 /**
  * Fills a market Order at once by walking the live Book (ADR 0017): it opens or adds to the
@@ -383,8 +396,8 @@ export function placeMarketOrder(
   /** Wall time, ms since the epoch, for the History should the Order close anything. */
   at = 0,
 ): OrderResult {
-  const refused = leverageRefusal(order)
-  if (refused) return refused
+  const badLeverage = leverageRefusal(order)
+  if (badLeverage) return badLeverage
   const { result } = fill(account, state, order, ORDER, { reason: 'manual', at })
   markEquity(account, state)
   return result
@@ -397,21 +410,25 @@ interface Closing {
 }
 const UNTIMED: Closing = { reason: 'manual', at: 0 }
 
-function leverageRefusal({ leverage = 1 }: MarketOrder): OrderResult | null {
+/** Why this leverage cannot be used, or null: the one check every Order and estimate makes. */
+function leverageRefusal({ leverage = 1 }: { leverage?: number }): Refusal | null {
   if (!Number.isInteger(leverage) || leverage < 1 || leverage > MAX_LEVERAGE)
     return refuse('Leverage is a whole number from 1x to 10x.')
   return null
 }
 
 interface FillRules {
+  /** The fee: taker when it takes from the Book, maker for a resting Order's Fill. */
+  rate: Rate
   /** Keeps a loss past the Position's margin off the free balance, as a Liquidation must. */
   isolated: boolean
   /** Refuses under $10, as for an Order the person places; a close or Liquidation takes any size. */
   minimum: boolean
 }
-const ORDER: FillRules = { isolated: false, minimum: true }
-const CLOSE: FillRules = { isolated: false, minimum: false }
-const LIQUIDATION: FillRules = { isolated: true, minimum: false }
+const ORDER: FillRules = { rate: TAKER_FEE, isolated: false, minimum: true }
+const CLOSE: FillRules = { rate: TAKER_FEE, isolated: false, minimum: false }
+const LIQUIDATION: FillRules = { rate: TAKER_FEE, isolated: true, minimum: false }
+const MAKER: FillRules = { rate: MAKER_FEE, isolated: false, minimum: false }
 
 interface Filled {
   result: OrderResult
@@ -428,36 +445,29 @@ function fill(
   account: PaperAccount,
   state: MarketState,
   order: MarketOrder,
-  { isolated, minimum }: FillRules,
+  rules: FillRules,
   closing: Closing = UNTIMED,
 ): Filled {
-  const refused = (reason: string): Filled => ({
-    result: refuse(reason),
-    realised: 0,
-    returned: 0,
-    opened: 0,
-    best: 0,
-  })
   const { market, side, size } = order
   const withExits = order.takeProfit != null || order.stopLoss != null
   const data = state.markets[market]
   if ('usd' in size && size.usd < MIN_ORDER) return refused('An Order must be at least $10.')
-  if (!data.increments || data.book.seq < 0) return refused('The Book has not arrived yet.')
-  if (data.book.stale) return refused('The Book is Stale: Orders wait until it is rebuilt.')
+  const notReady = bookRefusal(state, market)
+  if (notReady) return refused(notReady)
   if (withExits) {
     const twice = twiceMid(state, market)
-    const why = twice === null ? null : badExits(side === 'buy' ? 'long' : 'short', order, twice)
+    const why = twice === null ? null : badExits(positionSideOf(side), order, twice)
     if (why) return refused(why)
   }
-  const scale = scaleOf(data.increments)
+  const scale = scaleOf(data.increments!)
   const taken = walk(side === 'buy' ? data.book.asks : data.book.bids, size, scale)
   if (taken.exhausted) return refused('The Book is too thin to fill this size.')
   if (taken.units === 0) return refused('This size is smaller than one size increment.')
   // A size in USD was checked as typed; one in units is checked on what it costs.
   const notional = divide(taken.priceUnits * scale.num, scale.den)
-  if (minimum && 'units' in size && notional < BigInt(MIN_ORDER))
+  if (rules.minimum && 'units' in size && notional < BigInt(MIN_ORDER))
     return refused('An Order must be at least $10.')
-  return settle(account, order, taken, scale, TAKER_FEE, isolated, closing, withExits)
+  return settle(account, order, taken, scale, rules, closing, withExits)
 }
 
 /**
@@ -469,35 +479,27 @@ function settle(
   order: Omit<MarketOrder, 'size'>,
   taken: Taken,
   scale: Scale,
-  rate: Rate,
-  isolated: boolean,
+  { rate, isolated }: FillRules,
   { reason, at }: Closing,
   /** A market Order's exits refuse it when it only reduces; a limit Order's are then dropped. */
   exitsMustOpen = false,
 ): Filled {
-  const refused = (reason: string): Filled => ({
-    result: refuse(reason),
-    realised: 0,
-    returned: 0,
-    opened: 0,
-    best: 0,
-  })
   const { market, side } = order
   const notional = Number(divide(taken.priceUnits * scale.num, scale.den))
   const fee = Number(divide(taken.priceUnits * scale.num * rate.per, scale.den * rate.of))
   const held = account.positions[market]
   const sameSide = !held || (held.side === 'long') === (side === 'buy')
-  const closing = sameSide ? 0 : Math.min(held.size, taken.units)
+  const closingUnits = sameSide ? 0 : Math.min(held.size, taken.units)
   const closePriceUnits =
-    closing === taken.units ? taken.priceUnits : priceUnitsOfFirst(taken.fills, closing)
+    closingUnits === taken.units ? taken.priceUnits : priceUnitsOfFirst(taken.fills, closingUnits)
   const closeNotional =
-    closing === taken.units ? notional : Number(divide(closePriceUnits * scale.num, scale.den))
+    closingUnits === taken.units ? notional : Number(divide(closePriceUnits * scale.num, scale.den))
   const closeFee =
-    closing === taken.units
+    closingUnits === taken.units
       ? fee
       : Number(divide(closePriceUnits * scale.num * rate.per, scale.den * rate.of))
   const openNotional = notional - closeNotional
-  const opening = taken.units - closing
+  const opening = taken.units - closingUnits
   if (exitsMustOpen && opening === 0)
     return refused('Take-profit and Stop-loss go with an Order that opens or adds to a Position.')
 
@@ -506,12 +508,12 @@ function settle(
   let realised = 0
   let opened = 0
   let trade: ClosedTrade | null = null
-  if (held && closing > 0) {
-    const all = closing === held.size
+  if (held && closingUnits > 0) {
+    const all = closingUnits === held.size
     const heldFees = held.fees ?? 0
-    const cost = all ? held.cost : mulDiv(held.cost, closing, held.size)
-    const margin = all ? held.margin : mulDiv(held.margin, closing, held.size)
-    const entryFees = all ? heldFees : mulDiv(heldFees, closing, held.size)
+    const cost = all ? held.cost : mulDiv(held.cost, closingUnits, held.size)
+    const margin = all ? held.margin : mulDiv(held.margin, closingUnits, held.size)
+    const entryFees = all ? heldFees : mulDiv(heldFees, closingUnits, held.size)
     realised = held.side === 'long' ? closeNotional - cost : cost - closeNotional
     let back = margin + realised - closeFee
     // Isolated margin: what the Position lost past its own margin is not the balance's to pay.
@@ -521,7 +523,7 @@ function settle(
       ? undefined
       : {
           ...held,
-          size: held.size - closing,
+          size: held.size - closingUnits,
           cost: held.cost - cost,
           margin: held.margin - margin,
           fees: heldFees - entryFees,
@@ -530,9 +532,9 @@ function settle(
       reason,
       market,
       side: held.side,
-      size: closing,
-      entry: Number(divide(BigInt(cost) * scale.den, BigInt(closing) * scale.num)),
-      exit: Number(divide(closePriceUnits, BigInt(closing))),
+      size: closingUnits,
+      entry: Number(divide(BigInt(cost) * scale.den, BigInt(closingUnits) * scale.num)),
+      exit: Number(divide(closePriceUnits, BigInt(closingUnits))),
       fees: entryFees + closeFee,
       pnl: back - margin - entryFees,
       at,
@@ -553,7 +555,7 @@ function settle(
           fees: (next.fees ?? 0) + fee - closeFee,
         }
       : {
-          side: side === 'buy' ? 'long' : 'short',
+          side: positionSideOf(side),
           size: opening,
           cost: openNotional,
           margin,
@@ -593,8 +595,7 @@ export function closePosition(
 ): OrderResult {
   const held = account.positions[market]
   if (!held) return refuse(`There is no ${market} Position to close.`)
-  const side = held.side === 'long' ? 'sell' : 'buy'
-  const order: MarketOrder = { market, side, size: { units: held.size } }
+  const order: MarketOrder = { market, side: closingSideOf(held), size: { units: held.size } }
   const { result } = fill(account, state, order, CLOSE, { reason: 'manual', at })
   markEquity(account, state)
   return result
@@ -626,10 +627,7 @@ function equityAt(account: PaperAccount, state: MarketState): number | null {
     const data = state.markets[market]
     const twice = twiceMid(state, market)
     if (!data.increments || data.book.stale || twice === null) return null
-    const scale = scaleOf(data.increments)
-    const value = Number(divide(twice * BigInt(position.size) * scale.num, 2n * scale.den))
-    const pnl = position.side === 'long' ? value - position.cost : position.cost - value
-    equity += position.margin + pnl
+    equity += position.margin + unrealisedAt(position, twice, scaleOf(data.increments))
   }
   return equity
 }
@@ -661,10 +659,14 @@ function bookRefusal(state: MarketState, market: MarketId): string | null {
 
 /** The Mid price in ticks, rounded; null while a side of the Book is empty. */
 function midOf(state: MarketState, market: MarketId): number | null {
-  const { book } = state.markets[market]
-  const bid = book.bids.prices.at(-1)
-  const ask = book.asks.prices.at(-1)
-  return bid === undefined || ask === undefined ? null : Number(divide(BigInt(bid + ask), 2n))
+  const twice = twiceMid(state, market)
+  return twice === null ? null : Number(divide(twice, 2n))
+}
+
+/** A Position's unrealised P&L with its size valued at the Mid price (twice the Mid, in ticks). */
+function unrealisedAt(position: Position, twice: bigint, scale: Scale): number {
+  const value = Number(divide(twice * BigInt(position.size) * scale.num, 2n * scale.den))
+  return position.side === 'long' ? value - position.cost : position.cost - value
 }
 
 function orderValue(order: RestingOrder, state: MarketState): OrderValue {
@@ -696,7 +698,7 @@ function reserveFor(
   scale: Scale,
 ): number {
   const held = account.positions[order.market]
-  const reducing = held && (held.side === 'long') !== (order.side === 'buy') ? held.size : 0
+  const reducing = held && held.side !== positionSideOf(order.side) ? held.size : 0
   const opening = Math.max(0, units - reducing)
   const priceUnits = BigInt(price) * BigInt(opening)
   const leverage = BigInt(held?.leverage ?? order.leverage ?? 1)
@@ -717,8 +719,8 @@ export function placeLimitOrder(
 ): OrderResult {
   const { market, side, size, price } = order
   const { leverage = 1 } = order
-  if (!Number.isInteger(leverage) || leverage < 1 || leverage > MAX_LEVERAGE)
-    return refuse('Leverage is a whole number from 1x to 10x.')
+  const badLeverage = leverageRefusal(order)
+  if (badLeverage) return badLeverage
   if (!Number.isSafeInteger(price) || price <= 0) return refuse('A limit price must be above zero.')
   if ('usd' in size && size.usd < MIN_ORDER) return refuse('An Order must be at least $10.')
   const notReady = bookRefusal(state, market)
@@ -726,7 +728,7 @@ export function placeLimitOrder(
   const data = state.markets[market]
   if (order.takeProfit != null || order.stopLoss != null) {
     const twice = twiceMid(state, market)
-    const why = twice === null ? null : badExits(side === 'buy' ? 'long' : 'short', order, twice)
+    const why = twice === null ? null : badExits(positionSideOf(side), order, twice)
     if (why) return refuse(why)
   }
   const scale = scaleOf(data.increments!)
@@ -751,10 +753,7 @@ export function placeLimitOrder(
   const taken = walk(book, { units }, scale, { side, price })
   let result: FilledResult | null = null
   if (taken.units > 0) {
-    const settled = settle(account, order, taken, scale, TAKER_FEE, false, {
-      reason: 'manual',
-      at,
-    })
+    const settled = settle(account, order, taken, scale, ORDER, { reason: 'manual', at })
     if (!settled.result.filled) return settled.result
     result = settled.result
     markEquity(account, state)
@@ -925,11 +924,10 @@ function closeOn(
     reason = below ? 'liquidation' : null
   }
   if (!reason) return []
-  const side = position.side === 'long' ? 'sell' : 'buy'
   const filled = fill(
     account,
     state,
-    { market, side, size: { units: position.size } },
+    { market, side: closingSideOf(position), size: { units: position.size } },
     reason === 'liquidation' ? LIQUIDATION : CLOSE,
     { reason, at: event.receivedAt },
   )
@@ -968,21 +966,10 @@ export function closeAt(
 ): Closed | null {
   const position = account.positions[market]
   if (!position) return null
-  const side = position.side === 'long' ? 'sell' : 'buy'
   const taken = atOnePrice(price, position.size)
-  const isolated = reason === 'liquidation'
-  const filled = settle(
-    account,
-    { market, side },
-    taken,
-    scaleOf(increments),
-    TAKER_FEE,
-    isolated,
-    {
-      reason,
-      at,
-    },
-  )
+  const rules = reason === 'liquidation' ? LIQUIDATION : CLOSE
+  const order = { market, side: closingSideOf(position) }
+  const filled = settle(account, order, taken, scaleOf(increments), rules, { reason, at })
   return filled.result.filled ? closed(reason, market, position.side, filled) : null
 }
 
@@ -1003,7 +990,7 @@ export function fillOrderAt(
 ): LimitFill | null {
   account.balance += order.reserved
   const taken = atOnePrice(order.price, order.size)
-  const settled = settle(account, order, taken, scaleOf(increments), MAKER_FEE, false, {
+  const settled = settle(account, order, taken, scaleOf(increments), MAKER, {
     reason: 'manual',
     at,
   })
@@ -1042,8 +1029,7 @@ export function valueAccount(account: PaperAccount, state: MarketState): Account
     const position = account.positions[market]
     if (!position) continue
     const data = state.markets[market]
-    const bid = data.book.bids.prices.at(-1)
-    const ask = data.book.asks.prices.at(-1)
+    const twice = twiceMid(state, market)
     const scale = data.increments ? scaleOf(data.increments) : null
     let pnl = 0
     let mid: number | null = null
@@ -1052,12 +1038,9 @@ export function valueAccount(account: PaperAccount, state: MarketState): Account
     if (scale) {
       liquidation = liquidationPrice(position, scale)
       entry = Number(divide(BigInt(position.cost) * scale.den, BigInt(position.size) * scale.num))
-      if (bid !== undefined && ask !== undefined) {
-        mid = Number(divide(BigInt(bid + ask), 2n))
-        const value = Number(
-          divide(BigInt(bid + ask) * BigInt(position.size) * scale.num, 2n * scale.den),
-        )
-        pnl = position.side === 'long' ? value - position.cost : position.cost - value
+      if (twice !== null) {
+        mid = Number(divide(twice, 2n))
+        pnl = unrealisedAt(position, twice, scale)
       }
     }
     unrealised += pnl
@@ -1136,8 +1119,8 @@ function estimateOrder(
   const { size } = ticket
   if (!size) return null
   const order: MarketOrder = { ...ticket, size }
-  const refused = leverageRefusal(order)
-  if (refused) return refused as { filled: false; reason: string }
+  const badLeverage = leverageRefusal(order)
+  if (badLeverage) return badLeverage
   // The History plays no part in a Fill: leave it out of the copy.
   const copy = structuredClone({ ...account, history: [] })
   const { result, opened, best } = fill(copy, state, order, ORDER)
@@ -1163,7 +1146,7 @@ function largestOrder(
 ): TicketEstimate['max'] {
   const data = state.markets[market]
   if (!data.increments || data.book.seq < 0 || data.book.stale) return null
-  if (!Number.isInteger(leverage) || leverage < 1 || leverage > MAX_LEVERAGE) return null
+  if (leverageRefusal({ leverage })) return null
   const book = side === 'buy' ? data.book.asks : data.book.bids
   if (book.prices.length === 0) return null
   // notional ÷ leverage + fee ≤ balance, a millionth under for rounding, down to the cent.
