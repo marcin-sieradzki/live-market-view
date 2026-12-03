@@ -1,0 +1,88 @@
+@layer ui-sdk;
+
+@import 'tailwindcss';
+@import '@ui-sdk/core/web.css' layer(components);
+
+/* Design D's tokens (home-repo designs/live-market-view), switched by `data-theme` on <html>.
+   Tailwind, ui-sdk and the canvas painters all read these. */
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --tray: #131315;
+  --panel: #1b1b1e;
+  --raise: #27272b;
+  --fg: #f4f4f5;
+  --mut: #a7a7b0;
+  --up: #4cc38a;
+  --down: #f28b82;
+  --grid: #3a3a40;
+  --hair: rgba(255, 255, 255, 0.1);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --tray: #efeeeb;
+  --panel: #ffffff;
+  --raise: #f0efed;
+  --fg: #141416;
+  --mut: #5b5b62;
+  --up: #15734c;
+  --down: #b83a31;
+  --grid: #c9c9cd;
+  --hair: rgba(20, 20, 22, 0.11);
+}
+
+:root {
+  --live-1: #5aa0ff;
+  --live-2: #a78bfa;
+  --live-3: #f06fb5;
+  --type-text: 'Schibsted Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --type-figure: 'Familjen Grotesk', 'Schibsted Grotesk', ui-sans-serif, sans-serif;
+  --type-number: 'JetBrains Mono', ui-monospace, monospace;
+
+  --ui-background: var(--panel);
+  --ui-foreground: var(--fg);
+  --ui-muted: var(--raise);
+  --ui-muted-foreground: var(--mut);
+  --ui-border: var(--hair);
+  --ui-input: var(--hair);
+  --ui-primary: var(--fg);
+  --ui-primary-foreground: var(--panel);
+  --ui-destructive: var(--down);
+  --ui-ring: var(--live-1);
+  --ui-ring-border: var(--live-1);
+  --ui-overlay: rgb(0 0 0 / 0.5);
+  --ui-shadow: none;
+  --ui-radius: 10px;
+  --ui-font-sans: var(--type-text);
+  --ui-font-mono: var(--type-number);
+}
+
+@theme inline {
+  --color-tray: var(--tray);
+  --color-panel: var(--panel);
+  --color-raise: var(--raise);
+  --color-fg: var(--fg);
+  --color-mut: var(--mut);
+  --color-up: var(--up);
+  --color-down: var(--down);
+  --color-grid: var(--grid);
+  --color-hair: var(--hair);
+  --color-live: var(--live-1);
+  --font-text: var(--type-text);
+  --font-figure: var(--type-figure);
+  --font-number: var(--type-number);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--tray);
+  color: var(--fg);
+  font-family: var(--type-text);
+}

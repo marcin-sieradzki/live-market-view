@@ -17,6 +17,16 @@ The chosen design (direction D, "Pro", 2026-12-02), with its layout, colour toke
 
 The decisions behind the architecture, and why they were made, are in [`docs/adr`](docs/adr). The words used for the domain are in [`GLOSSARY.md`](GLOSSARY.md).
 
+## Running it
+
+Node 22.
+
+- `npm run dev`: the app on the live Coinbase Feed. Add `?feed=fixture` to play the recorded minute in `fixtures/coinbase-60s.ndjson` instead (no network; regenerate it with `npm run fixture`).
+- `npm run check`: types, lint (including the layer rule of ADR 0009), format and unit tests.
+- `npm run build && npm run budget`: the static build, and the 150 KB gzipped JavaScript budget.
+
+Code sits in four layers under `src/`: `feed` (the Coinbase adapter), `market` (pure market state), `session` and `view`; `src/worker.ts` runs the first three in a Web Worker.
+
 ## Measurements
 
 What was measured, what was slow, what was fixed, with before and after numbers: to come.
