@@ -1,12 +1,11 @@
-import type { OrderResult, PaperCommand, ToWorker } from '../session/protocol.ts'
+import type { OrderResult, PaperCommand } from '../session/protocol.ts'
+import { trading } from './trading-bridge.ts'
 
-let post: ((message: ToWorker) => void) | null = null
 let nextId = 1
 const waiting = new Map<number, (result: OrderResult) => void>()
 
-/** The frame loop hands over how to reach the worker; a restarted worker drops what was asked. */
-export function connectPaper(poster: (message: ToWorker) => void): void {
-  post = poster
+/** A restarted worker drops what it was asked: those Orders were never placed. */
+export function abandonPaper(): void {
   for (const resolve of waiting.values()) {
     resolve({ filled: false, reason: 'The app restarted before the Order was placed.' })
   }
@@ -15,6 +14,7 @@ export function connectPaper(poster: (message: ToWorker) => void): void {
 
 /** Sends an Order or a close to the Paper account in the worker (ADR 0017). */
 export function sendPaper(command: PaperCommand): Promise<OrderResult> {
+  const post = trading.post
   if (!post) return Promise.resolve({ filled: false, reason: 'The app is still starting.' })
   const id = nextId++
   const answer = new Promise<OrderResult>((resolve) => waiting.set(id, resolve))

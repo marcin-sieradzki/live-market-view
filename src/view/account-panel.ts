@@ -5,7 +5,9 @@ import {
   type MarketId,
   type PositionValue,
 } from '../session/protocol.ts'
-import { formatMoney, formatUnits, formatUnitsTo } from './format.ts'
+import { trading } from './trading-bridge.ts'
+import { formatUnits, formatUnitsTo } from './format.ts'
+import { formatMoney } from './money.ts'
 
 /**
  * The Paper account's live numbers (ADR 0017): the ticket column's header and the Positions tab.
@@ -13,25 +15,15 @@ import { formatMoney, formatUnits, formatUnitsTo } from './format.ts'
  * `data-sign` attributes here, only where they changed (ADR 0002).
  */
 
-let account: AccountValue | null = null
+let painted: AccountValue | null = null
+const paintedSteps: Partial<Record<MarketId, Increments | null>> = {}
 let changed = true
-const increments: Partial<Record<MarketId, Increments>> = {}
 const roots = new Set<HTMLElement>()
 const shown = new WeakMap<Element, string>()
 
 /** Each Market's increments as the worker sent them, for the ticket's messages too. */
 export function incrementsFor(market: MarketId): Increments | null {
-  return increments[market] ?? null
-}
-
-export function setAccountIncrements(market: MarketId, next: Increments): void {
-  increments[market] = next
-  changed = true
-}
-
-export function applyAccount(next: AccountValue): void {
-  account = next
-  changed = true
+  return trading.markets?.[market].increments ?? null
 }
 
 /** Called by the React shell with an element holding `data-account` fields or Position rows. */
@@ -62,7 +54,7 @@ const BASE: Record<MarketId, string> = { 'BTC-USD': 'BTC', 'ETH-USD': 'ETH' }
 function paintPosition(row: HTMLElement, position: PositionValue | undefined): void {
   row.hidden = !position
   if (!position) return
-  const steps = increments[position.market]
+  const steps = incrementsFor(position.market)
   const part = (name: string) => row.querySelector(`[data-part="${name}"]`)
   const price = (ticks: number | null) =>
     ticks === null || !steps ? '—' : formatUnits(ticks, steps.price)
@@ -82,8 +74,16 @@ function paintPosition(row: HTMLElement, position: PositionValue | undefined): v
 
 /** Writes what changed since the last Frame; cheap when nothing did. */
 export function paintAccount(): void {
+  const account = trading.account
+  for (const market of MARKETS) {
+    const steps = incrementsFor(market)
+    if (paintedSteps[market] !== steps) changed = true
+    paintedSteps[market] = steps
+  }
+  if (account !== painted) changed = true
   if (!changed || !account) return
   changed = false
+  painted = account
   for (const root of roots) {
     for (const field of root.querySelectorAll<HTMLElement>('[data-account]')) {
       switch (field.dataset.account) {

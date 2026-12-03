@@ -5,11 +5,13 @@ import {
   SegmentedControlItem,
 } from '@ui-sdk/react/segmented-control'
 import { useId, useState, type FormEvent } from 'react'
-import { MIN_ORDER, type MarketId, type OrderResult, type OrderSide } from '../session/protocol.ts'
+import { type MarketId, type OrderResult, type OrderSide } from '../session/protocol.ts'
 import { attachAccount, incrementsFor } from './account-panel.ts'
 import { cn } from './cn.ts'
-import { formatMoney, formatUnits, formatUnitsTo, parseMoney } from './format.ts'
+import { formatUnits, formatUnitsTo } from './format.ts'
+import { formatMoney, parseMoney } from './money.ts'
 import { sendPaper } from './paper-commands.ts'
+import { TICKET_PLACE } from './trading-frames.ts'
 import { useUi } from './ui-store.ts'
 
 const BASE: Record<MarketId, string> = { 'BTC-USD': 'BTC', 'ETH-USD': 'ETH' }
@@ -86,10 +88,6 @@ function Ticket() {
     const usd = parseMoney(size)
     if (usd === null) {
       setNote({ text: 'Type a size in USD, such as 250.', kind: 'block' })
-      return
-    }
-    if (usd < MIN_ORDER) {
-      setNote({ text: 'An Order must be at least $10.', kind: 'block' })
       return
     }
     setPlacing(true)
@@ -184,7 +182,10 @@ export function TicketColumn() {
   return (
     <section
       aria-label="Order ticket"
-      className="flex min-h-0 flex-col overflow-auto rounded-[10px] border border-hair bg-panel lg:col-start-3 lg:row-span-2 lg:row-start-1"
+      className={cn(
+        'flex flex-col overflow-auto rounded-[10px] border border-hair bg-panel',
+        TICKET_PLACE,
+      )}
     >
       <AccountHeader />
       <Ticket />

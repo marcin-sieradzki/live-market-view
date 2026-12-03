@@ -5,6 +5,7 @@ import { MARKETS, type MarketId } from '../session/protocol.ts'
 import { attachAccount } from './account-panel.ts'
 import { cn } from './cn.ts'
 import { sendPaper } from './paper-commands.ts'
+import { POSITIONS_PLACE } from './trading-frames.ts'
 
 const HEAD =
   'px-3 pt-1.5 pb-1 text-right text-[10.5px] font-normal tracking-[0.07em] text-mut uppercase'
@@ -53,7 +54,10 @@ export function PositionsPanel() {
   return (
     <section
       aria-label="Paper account: Positions"
-      className="flex min-h-[208px] min-w-0 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel lg:col-span-2 lg:min-h-0"
+      className={cn(
+        'flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel',
+        POSITIONS_PLACE,
+      )}
     >
       <Tabs defaultValue="positions" className="flex min-h-0 flex-1 flex-col">
         <TabsList

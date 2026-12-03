@@ -28,7 +28,6 @@ export type {
 } from './frame-update.ts'
 export { REPLAY_SPEEDS } from './session.ts'
 export type { PaperCommand } from './session.ts'
-export { MIN_ORDER, MONEY_PER_USD, STARTING_BALANCE } from '../market/paper-account.ts'
 export type {
   AccountValue,
   OrderResult,

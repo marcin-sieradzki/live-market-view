@@ -22,7 +22,6 @@ import {
   paintBookStale,
   resetBookRows,
 } from './book-table.ts'
-import { applyAccount, paintAccount, setAccountIncrements } from './account-panel.ts'
 import { applyDepth, paintDepth } from './depth-chart.ts'
 import { createChart } from './chart.ts'
 import { createFrameMetrics, recordFrame, watchLongFrames } from './metrics.ts'
@@ -30,7 +29,7 @@ import { readPalette, type Palette } from './palette.ts'
 import { replayClock } from './replay-clock.ts'
 import { connectReplay, flushSeek } from './replay-commands.ts'
 import { connectRecordingFiles, saveRecording } from './recording-files.ts'
-import { connectPaper, settlePaper } from './paper-commands.ts'
+import { trading } from './trading-bridge.ts'
 import {
   paintStatusBar,
   readStatusPalette,
@@ -115,6 +114,7 @@ export function startFrameLoop(
     }
   }
   forget()
+  trading.markets = markets
   const chart = createChart()
   let connection: ConnectionState = 'offline'
   /** Markets whose Book a restarted worker has not yet sent; their first rows are rebuilt ones. */
@@ -179,7 +179,7 @@ export function startFrameLoop(
       if (!update.reset) said.push(`Connection ${connection}.`)
     }
     announce(said)
-    if (update.account) applyAccount(update.account)
+    if (update.account) trading.account = update.account
     for (const market of MARKETS) {
       const change = update.markets[market]
       if (!change) continue
@@ -188,10 +188,7 @@ export function startFrameLoop(
       // The new worker may have rebuilt the Book before the first pull: rows mean a snapshot.
       else if (change.book && awaitingRebuild.has(market)) painted.stale = false
       if (change.book) awaitingRebuild.delete(market)
-      if (change.increments) {
-        painted.increments = change.increments
-        setAccountIncrements(market, change.increments)
-      }
+      if (change.increments) painted.increments = change.increments
       if (change.lastPrice !== undefined) painted.lastPrice = change.lastPrice
       if (change.stats) painted.stats = change.stats
       chart.apply(market, change)
@@ -240,7 +237,7 @@ export function startFrameLoop(
   const receive = (message: MessageEvent<FromWorker>) => {
     const data = message.data
     if (data.type === 'recording') return saveRecording(data.bytes)
-    if (data.type === 'paper') return settlePaper(data.id, data.result)
+    if (data.type === 'paper') return trading.view?.reply(data.id, data.result)
     if (data.type === 'loaded') {
       const { setReplay, setFileError } = useUi.getState()
       if (data.error) {
@@ -320,7 +317,8 @@ export function startFrameLoop(
     sentStress = null
     connectReplay((command) => worker.postMessage({ type: 'replay', command } satisfies ToWorker))
     connectRecordingFiles((message, transfer = []) => worker.postMessage(message, transfer))
-    connectPaper((message) => worker.postMessage(message))
+    trading.post = (message) => worker.postMessage(message)
+    trading.view?.restarted()
     if (recordingUrl && feed !== 'stress') {
       const name = recordingUrl.split('/').pop() || recordingUrl
       worker.postMessage({ type: 'load', name, url: recordingUrl } satisfies ToWorker)
@@ -429,7 +427,9 @@ export function startFrameLoop(
       domChanged = false
     }
     // The Paper account is valued against live whatever the view shows (ADR 0017).
-    paintAccount()
+    trading.view?.paint()
+    // The trading UI loads after the first live Frame has painted (ADR 0017).
+    if (connection === 'live' && !useUi.getState().trading) useUi.setState({ trading: true })
     // The depth chart repaints itself only when its data, size, theme or Market changed.
     if (panel === 'depth' && palette) paintDepth(market, painted.increments, palette)
   }

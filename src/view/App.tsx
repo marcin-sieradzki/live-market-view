@@ -2,18 +2,27 @@ import { lazy, Suspense } from 'react'
 import { attachAnnouncer } from './frame-loop.ts'
 import { ChartPanel } from './ChartPanel.tsx'
 import { PanelBoundary } from './PanelBoundary.tsx'
-import { PositionsPanel } from './PositionsPanel.tsx'
 import { SidePanel } from './SidePanel.tsx'
 import { StatusBar } from './StatusBar.tsx'
-import { TicketColumn } from './TicketColumn.tsx'
+import { POSITIONS_PLACE, TICKET_PLACE } from './trading-frames.ts'
 import { TopBar } from './TopBar.tsx'
 import { useUi } from './ui-store.ts'
 
 // Stress mode's controls load only with `?stress=1`, outside the main bundle (ADR 0008).
 const StressBar = lazy(() => import('./StressBar.tsx'))
+// The trading UI loads in its own chunk after the first live Frame (ADR 0017); until then
+// empty boxes of the same size hold its place.
+const Trading = lazy(() => import('./trading.tsx'))
+const HOLDERS = (
+  <>
+    <div className={TICKET_PLACE} />
+    <div className={POSITIONS_PLACE} />
+  </>
+)
 
 export function App() {
   const stress = useUi((s) => s.stress !== null)
+  const trading = useUi((s) => s.trading)
   return (
     // Below lg the page scrolls, the panels stacked, and the status bar stays at the bottom; from
     // lg up layout T2 fits the window (ADR 0017): chart and Book, the Positions panel under both,
@@ -34,18 +43,11 @@ export function App() {
           <SidePanel />
         </PanelBoundary>
         <PanelBoundary
-          panel="ticket"
-          label="Order ticket"
+          panel="trading"
+          label="Paper trading"
           className="lg:col-start-3 lg:row-span-2 lg:row-start-1"
         >
-          <TicketColumn />
-        </PanelBoundary>
-        <PanelBoundary
-          panel="positions"
-          label="Positions"
-          className="min-h-[208px] lg:col-span-2 lg:min-h-0"
-        >
-          <PositionsPanel />
+          <Suspense fallback={HOLDERS}>{trading ? <Trading /> : HOLDERS}</Suspense>
         </PanelBoundary>
       </main>
       {stress && (
