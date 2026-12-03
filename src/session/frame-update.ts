@@ -20,7 +20,7 @@ import {
 } from '../market/market-state.ts'
 import { topLevels, type BookSide } from '../market/book.ts'
 import { tradesSince } from '../market/trade-ring.ts'
-import type { AccountValue } from '../market/paper-account.ts'
+import type { AccountValue, TicketEstimate } from '../market/paper-account.ts'
 
 /** The Paper account as the view gets it: `inMemory` when the browser gives it no storage. */
 export type AccountView = AccountValue & { inMemory?: true }
@@ -113,6 +113,11 @@ export interface FrameUpdate {
   clock?: SessionClock
   /** The Paper account valued at the Mid price, when any of it changed (ADR 0017). */
   account?: AccountView
+  /**
+   * What the ticket's typed Order would get on the live Book, when it changed (ADR 0017); null
+   * once the ticket asks for no estimate.
+   */
+  estimate?: TicketEstimate | null
   /**
    * The view must drop all it kept (Candles, Book rows, last price) before applying this update:
    * the source changed or Replay seeked, and this update starts the new state from scratch.

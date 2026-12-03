@@ -210,23 +210,51 @@ export function placeMarketOrder(
   state: MarketState,
   order: MarketOrder,
 ): OrderResult {
-  const { leverage = 1 } = order
-  if (!Number.isInteger(leverage) || leverage < 1 || leverage > MAX_LEVERAGE)
-    return refuse('Leverage is a whole number from 1x to 10x.')
-  return fill(account, state, order, false).result
+  const refused = leverageRefusal(order)
+  if (refused) return refused
+  return fill(account, state, order, ORDER).result
 }
 
-/**
- * Walks the Book for an Order and nets it into the Market's Position. `isolated` keeps a loss past
- * the Position's margin off the free balance, as a Liquidation must.
- */
+function leverageRefusal({ leverage = 1 }: MarketOrder): OrderResult | null {
+  if (!Number.isInteger(leverage) || leverage < 1 || leverage > MAX_LEVERAGE)
+    return refuse('Leverage is a whole number from 1x to 10x.')
+  return null
+}
+
+interface FillRules {
+  /** Keeps a loss past the Position's margin off the free balance, as a Liquidation must. */
+  isolated: boolean
+  /** Refuses under $10, as for an Order the person places; a close or Liquidation takes any size. */
+  minimum: boolean
+}
+const ORDER: FillRules = { isolated: false, minimum: true }
+const CLOSE: FillRules = { isolated: false, minimum: false }
+const LIQUIDATION: FillRules = { isolated: true, minimum: false }
+
+interface Filled {
+  result: OrderResult
+  realised: number
+  returned: number
+  /** Margin newly set aside for the part that opened or added to a Position. */
+  opened: number
+  /** The best price on the side walked, in ticks. */
+  best: number
+}
+
+/** Walks the Book for an Order and nets it into the Market's Position. */
 function fill(
   account: PaperAccount,
   state: MarketState,
   order: MarketOrder,
-  isolated: boolean,
-): { result: OrderResult; realised: number; returned: number } {
-  const refused = (reason: string) => ({ result: refuse(reason), realised: 0, returned: 0 })
+  { isolated, minimum }: FillRules,
+): Filled {
+  const refused = (reason: string): Filled => ({
+    result: refuse(reason),
+    realised: 0,
+    returned: 0,
+    opened: 0,
+    best: 0,
+  })
   const { market, side, size } = order
   const data = state.markets[market]
   if ('usd' in size && size.usd < MIN_ORDER) return refused('An Order must be at least $10.')
@@ -238,6 +266,9 @@ function fill(
   if (taken.units === 0) return refused('This size is smaller than one size increment.')
 
   const notional = Number(divide(taken.priceUnits * scale.num, scale.den))
+  // A size in USD was checked as typed; one in units is checked on what it costs.
+  if (minimum && 'units' in size && notional < MIN_ORDER)
+    return refused('An Order must be at least $10.')
   const fee = Number(divide(taken.priceUnits * scale.num * TAKER_FEE.per, scale.den * TAKER_FEE.of))
   const held = account.positions[market]
   const sameSide = !held || (held.side === 'long') === (side === 'buy')
@@ -252,6 +283,7 @@ function fill(
   let balance = account.balance - fee
   let next: Position | undefined = held
   let realised = 0
+  let opened = 0
   if (held && closing > 0) {
     const all = closing === held.size
     const cost = all ? held.cost : mulDiv(held.cost, closing, held.size)
@@ -267,6 +299,7 @@ function fill(
   if (opening > 0) {
     const leverage = next?.leverage ?? order.leverage ?? 1
     const margin = mulDiv(openNotional, 1, leverage)
+    opened = margin
     balance -= margin
     if (balance < 0) return refused('This Order needs more than the available balance.')
     next = next
@@ -298,7 +331,7 @@ function fill(
     fee,
     levels: taken.fills.length,
   }
-  return { result, realised, returned }
+  return { result, realised, returned, opened, best: taken.fills[0]!.price }
 }
 
 /** Closes the Market's Position at market, walking the Book. */
@@ -310,7 +343,7 @@ export function closePosition(
   const held = account.positions[market]
   if (!held) return refuse(`There is no ${market} Position to close.`)
   const side = held.side === 'long' ? 'sell' : 'buy'
-  return placeMarketOrder(account, state, { market, side, size: { units: held.size } })
+  return fill(account, state, { market, side, size: { units: held.size } }, CLOSE).result
 }
 
 /** Best bid plus best ask: twice the Mid price, in ticks; null while a side is empty. */
@@ -373,7 +406,7 @@ export function applyMarketEvent(
     account,
     state,
     { market, side, size: { units: position.size } },
-    true,
+    LIQUIDATION,
   )
   // A Book too thin to take it all leaves the Position for the next Book change.
   if (!result.filled) return []
@@ -438,4 +471,86 @@ export function valueAccount(account: PaperAccount, state: MarketState): Account
     unrealised,
     positions,
   }
+}
+
+/** What the ticket has typed so far: an Order whose size may still be empty. */
+export type Ticket = Omit<MarketOrder, 'size'> & { size: MarketOrder['size'] | null }
+
+/** The Fill a market Order would get now, with what it costs beyond the fee (ADR 0017). */
+export type Estimate = Extract<OrderResult, { filled: true }> & {
+  /** The best price on the side it takes from, in ticks. */
+  best: number
+  /** Ticks between the best price and the average fill price. */
+  slippage: number
+  /** Margin the Order sets aside; 0 when it only reduces a Position. */
+  margin: number
+  /** The liquidation price of the Position it leaves, in ticks; null when none or no Position. */
+  liquidation: number | null
+}
+
+export interface TicketEstimate {
+  /**
+   * The largest Order the free balance allows at the ticket's leverage, margin and fee included,
+   * for the 25 / 50 / 75 / 100% buttons: in money and in size units; null while the Book cannot
+   * be traded.
+   */
+  max: { usd: number; units: number } | null
+  /** The typed size's Fill, or why placing it would be refused; null while no size is typed. */
+  order: Estimate | { filled: false; reason: string } | null
+}
+
+/**
+ * What the ticket shows for its typed size (ADR 0017): the same walk placing the Order does, on a
+ * copy of the account, so the estimate is the Fill it would get on this Book.
+ */
+export function estimateTicket(
+  account: PaperAccount,
+  state: MarketState,
+  ticket: Ticket,
+): TicketEstimate {
+  return { max: largestOrder(account, state, ticket), order: estimateOrder(account, state, ticket) }
+}
+
+function estimateOrder(
+  account: PaperAccount,
+  state: MarketState,
+  ticket: Ticket,
+): TicketEstimate['order'] {
+  const { size } = ticket
+  if (!size) return null
+  const order: MarketOrder = { ...ticket, size }
+  const refused = leverageRefusal(order)
+  if (refused) return refused as { filled: false; reason: string }
+  const copy = structuredClone(account)
+  const { result, opened, best } = fill(copy, state, order, ORDER)
+  if (!result.filled) return result
+  const position = copy.positions[order.market]
+  const { increments } = state.markets[order.market]
+  return {
+    ...result,
+    best,
+    slippage: Math.abs(result.price - best),
+    margin: opened,
+    liquidation: position && increments ? liquidationPrice(position, scaleOf(increments)) : null,
+  }
+}
+
+const MONEY_PER_CENT = 10_000n
+
+function largestOrder(
+  account: PaperAccount,
+  state: MarketState,
+  { market, side, leverage = 1 }: Ticket,
+): TicketEstimate['max'] {
+  const data = state.markets[market]
+  if (!data.increments || data.book.seq < 0 || data.book.stale) return null
+  if (!Number.isInteger(leverage) || leverage < 1 || leverage > MAX_LEVERAGE) return null
+  const book = side === 'buy' ? data.book.asks : data.book.bids
+  if (book.prices.length === 0) return null
+  // notional ÷ leverage + fee ≤ balance, a millionth under for rounding, down to the cent.
+  const lev = BigInt(leverage)
+  const exact =
+    (BigInt(account.balance) * lev * TAKER_FEE.of) / (TAKER_FEE.of + TAKER_FEE.per * lev) - 1n
+  const usd = exact <= 0n ? 0 : Number((exact / MONEY_PER_CENT) * MONEY_PER_CENT)
+  return { usd, units: walk(book, { usd }, scaleOf(data.increments)).units }
 }

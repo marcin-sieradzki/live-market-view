@@ -1,7 +1,7 @@
 import type { FrameUpdate, Wanted } from './frame-update.ts'
 import type { Increments, MarketEvent, MarketId } from '../market/market-state.ts'
 import type { PaperCommand, ReplayCommand } from './session.ts'
-import type { OrderResult } from '../market/paper-account.ts'
+import type { OrderResult, Ticket } from '../market/paper-account.ts'
 import type { StressSettings } from './stress.ts'
 
 export { INTERVAL_MS, INTERVALS, MARKETS } from '../market/market-state.ts'
@@ -32,9 +32,12 @@ export type { PaperCommand } from './session.ts'
 export { MAX_LEVERAGE, MIN_ORDER } from '../market/paper-account.ts'
 export type {
   AccountValue,
+  Estimate,
   OrderResult,
   OrderSide,
   PositionValue,
+  Ticket,
+  TicketEstimate,
 } from '../market/paper-account.ts'
 export { RECORDING_FILE_EXTENSION } from './recording-file.ts'
 export type { ReplayCommand, ReplaySpeed } from './session.ts'
@@ -72,6 +75,8 @@ export type ToWorker =
   | { type: 'crash'; how: WorkerCrash }
   /** An Order or a close on the Paper account (ADR 0017); answered with `paper` and its `id`. */
   | { type: 'paper'; id: number; command: PaperCommand }
+  /** The ticket's inputs, or null to stop; each Frame update then carries their estimate. */
+  | { type: 'paper-ticket'; ticket: Ticket | null }
   /** Reset the Paper account to $10,000; the next Frame update shows it. */
   | { type: 'paper-reset' }
   /** A transport bar control (ADR 0005). */

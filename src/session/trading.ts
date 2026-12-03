@@ -3,6 +3,7 @@ import {
   applyMarketEvent,
   closePosition,
   createPaperAccount,
+  estimateTicket,
   placeMarketOrder,
   valueAccount,
   type PaperAccount,
@@ -78,6 +79,7 @@ export async function createPaperDesk({
       if (closed.length > 0) changed()
       return closed
     },
+    estimate: (ticket, live) => estimateTicket(account, live, ticket),
     reset() {
       account = createPaperAccount()
       changed()

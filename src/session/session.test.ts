@@ -249,4 +249,28 @@ describe('the Paper account in the Session', () => {
     session.receive(book(2, 9040, 9041))
     expect(session.takeFrameUpdate()?.account?.positions).toEqual([])
   })
+
+  it('estimates the ticket from the live Book, sending it only when it changed', async () => {
+    const session = createSession({ now: () => T0 })
+    session.attachPaper(await createPaperDesk({ storage: null }))
+    session.receive({
+      kind: 'increments',
+      receivedAt: T0,
+      market: 'BTC-USD',
+      increments: { price: '0.01', size: '0.00000001' },
+    })
+    session.receive(book(1, 9999, 10000))
+    expect(session.takeFrameUpdate()?.estimate).toBeUndefined()
+    session.setTicket({ market: 'BTC-USD', side: 'buy', size: { usd: 50_000_000 }, leverage: 1 })
+    expect(session.takeFrameUpdate()?.estimate?.order).toMatchObject({
+      filled: true,
+      price: 10000,
+      size: 50_000_000,
+    })
+    expect(session.takeFrameUpdate()?.estimate).toBeUndefined()
+    session.receive(book(2, 10009, 10010))
+    expect(session.takeFrameUpdate()?.estimate?.order).toMatchObject({ price: 10010 })
+    session.setTicket(null)
+    expect(session.takeFrameUpdate()?.estimate).toBeNull()
+  })
 })

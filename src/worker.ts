@@ -194,6 +194,9 @@ self.onmessage = (message: MessageEvent<ToWorker>) => {
     case 'paper':
       void trade(data)
       break
+    case 'paper-ticket':
+      session.setTicket(data.ticket)
+      break
     case 'paper-reset':
       void loadPaper().then(() => session.resetPaper())
       break
