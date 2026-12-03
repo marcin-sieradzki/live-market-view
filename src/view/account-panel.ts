@@ -53,7 +53,8 @@ function sign(money: number): string {
   return money > 0 ? 'up' : 'down'
 }
 
-const BASE: Record<MarketId, string> = { 'BTC-USD': 'BTC', 'ETH-USD': 'ETH' }
+/** Each Market's base currency, as sizes are shown. */
+export const BASE: Record<MarketId, string> = { 'BTC-USD': 'BTC', 'ETH-USD': 'ETH' }
 
 /** Hundredths of a percent as "+1.25%"; `signed` puts + before a gain. */
 function percent(hundredths: number, signed = false): string {

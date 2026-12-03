@@ -338,3 +338,39 @@ describe('limit Orders with a Take-profit and Stop-loss', () => {
     })
   })
 })
+
+describe('a limit Order is placed whole or not at all', () => {
+  it('refuses, changing nothing, when the crossing part leaves too little to set aside for the rest', () => {
+    const account = createPaperAccount()
+    const state = bookOf([10000, BTC], [10001, BTC])
+    // Enough for 2 BTC at 50.00 and the fees on that, but the crossing BTC sells at 100.00 and
+    // its margin and fee take all of it: nothing would be left for the resting BTC.
+    account.balance = usd(100.05)
+    const before = structuredClone(account)
+    const sell = { market: 'BTC-USD', side: 'sell', price: 5000, size: { units: 2 * BTC } } as const
+    expect(placeLimitOrder(account, state, sell, 0)).toEqual({
+      filled: false,
+      reason: 'This Order needs more than the available balance.',
+    })
+    expect(account).toEqual(before)
+  })
+
+  it('sets aside the full margin and maker fee for the part that rests after crossing', () => {
+    const account = createPaperAccount()
+    const state = bookOf([10000, BTC], [10001, BTC])
+    const sell = { market: 'BTC-USD', side: 'sell', price: 5000, size: { units: 2 * BTC } } as const
+    const result = placeLimitOrder(account, state, sell, 0)
+    expect(result).toMatchObject({ filled: true, size: BTC, resting: { size: BTC } })
+    expect(account.orders[0]!.reserved).toBe(usd(50 + 0.01))
+  })
+
+  it('refuses a Stop-loss beyond the liquidation price the Order would leave', () => {
+    const account = createPaperAccount()
+    const order = { ...buyAt(9900, 99), leverage: 10, stopLoss: 8000 }
+    expect(placeLimitOrder(account, tight(), order, 0)).toEqual({
+      filled: false,
+      reason: "A long's Stop-loss must be above its liquidation price.",
+    })
+    expect(account.orders).toEqual([])
+  })
+})

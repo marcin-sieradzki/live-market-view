@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { applyEvent, createMarketState, type MarketState } from './market-state.ts'
 import {
+  applyMarketEvent,
   createPaperAccount,
   estimateTicket,
+  placeLimitOrder,
   placeMarketOrder,
   valueAccount,
   type MarketOrder,
@@ -183,5 +185,97 @@ describe('the ticket estimate (seam 7)', () => {
       max: null,
       order: { filled: false, reason: 'The Book is Stale: Orders wait until it is rebuilt.' },
     })
+  })
+})
+
+describe('the ticket estimate against an opposite Position', () => {
+  it('sizes 100% to close the Position and open what the balance allows the other way', () => {
+    const state = deep()
+    const account = createPaperAccount()
+    placeMarketOrder(account, state, order({ size: { usd: usd(9_000) } }))
+    const held = account.positions['BTC-USD']!.size
+    const { max } = estimateTicket(account, state, { ...blank(), side: 'sell' })
+    if (!max) throw new Error('expected a max')
+    // About 90 BTC to close and nearly 10 more with the $999 left.
+    expect(max.units).toBeGreaterThan(held + 9 * BTC)
+    const sell = order({ side: 'sell', size: { units: max.units } })
+    expect(placeMarketOrder(account, state, sell)).toMatchObject({ filled: true, size: max.units })
+    expect(account.positions['BTC-USD']).toMatchObject({ side: 'short' })
+    expect(account.balance).toBeGreaterThanOrEqual(0)
+  })
+})
+
+describe('the ticket estimate for a limit Order (spec story 11)', () => {
+  const limit = (price: number | null, o: Partial<Ticket> = {}): Ticket => ({
+    ...blank(),
+    price,
+    size: { usd: usd(99) },
+    ...o,
+  })
+
+  it('estimates nothing until a limit price is typed', () => {
+    expect(estimateTicket(createPaperAccount(), tight(), limit(null)).order).toBeNull()
+  })
+
+  it('sizes a resting Order at its limit price, with the maker fee, margin and liquidation price', () => {
+    const account = createPaperAccount()
+    const state = tight()
+    const typed = limit(9900, { leverage: 10 })
+    const estimate = estimateTicket(account, state, typed).order
+    expect(estimate).toMatchObject({
+      filled: true,
+      size: BTC,
+      price: 9900,
+      notional: usd(99),
+      fee: usd(0.0198),
+      margin: usd(9.9),
+      rests: BTC,
+      levels: 0,
+    })
+    // The same as placing it and a Trade printing through it.
+    placeLimitOrder(account, state, { ...typed, price: 9900, size: { usd: usd(99) } }, 0)
+    applyMarketEvent(account, state, {
+      kind: 'trade',
+      seq: 0,
+      receivedAt: 0,
+      market: 'BTC-USD',
+      tradeId: 1,
+      price: 9899,
+      size: 1,
+      side: 'sell',
+      time: 0,
+    })
+    const position = valueAccount(account, state).positions[0]!
+    expect(estimate).toMatchObject({ liquidation: position.liquidation, margin: position.margin })
+  })
+
+  it('charges the taker fee on the part that crosses the Book and the maker fee on the rest', () => {
+    const typed = limit(10001, { size: { units: 3 * BTC } })
+    const estimate = estimateTicket(createPaperAccount(), tight(), typed).order
+    // 1 BTC at 100.00 and 1 at 100.01 cross as taker; 1 rests at 100.01 as maker.
+    expect(estimate).toMatchObject({
+      filled: true,
+      size: 3 * BTC,
+      rests: BTC,
+      levels: 2,
+      fee: usd((100 + 100.01) * 0.0005 + 100.01 * 0.0002),
+      margin: usd(100 + 100.01 + 100.01),
+    })
+  })
+
+  it('refuses as placing would', () => {
+    const typed = limit(9900, { size: { usd: usd(20_000) } })
+    expect(estimateTicket(createPaperAccount(), tight(), typed).order).toEqual({
+      filled: false,
+      reason: 'This Order needs more than the available balance.',
+    })
+  })
+
+  it('sizes 100% at the limit price', () => {
+    const { max } = estimateTicket(createPaperAccount(), deep(), limit(5000, { size: null }))
+    if (!max) throw new Error('expected a max')
+    // About $9,995 at 50.00: nearly 200 BTC, twice what it buys at the market's 100.00.
+    expect(max.units).toBeGreaterThan(199 * BTC)
+    expect(max.units).toBeLessThan(200 * BTC)
   })
 })

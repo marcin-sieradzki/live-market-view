@@ -15,13 +15,12 @@ import { useEffect, useId, useState, type FormEvent } from 'react'
 import {
   MAX_LEVERAGE,
   MIN_ORDER,
-  type MarketId,
   type OrderResult,
   type OrderSide,
   type OrderValue,
   type Ticket as TicketInputs,
 } from '../session/protocol.ts'
-import { attachAccount, incrementsFor } from './account-panel.ts'
+import { attachAccount, BASE, incrementsFor } from './account-panel.ts'
 import { cn } from './cn.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import { exitsFrom, PRICE_INPUT } from './exits.ts'
@@ -46,7 +45,6 @@ import { TICKET_PLACE } from './trading-frames.ts'
 import { movedCount, useAccountMoved } from './trading-toasts.tsx'
 import { useUi } from './ui-store.ts'
 
-const BASE: Record<MarketId, string> = { 'BTC-USD': 'BTC', 'ETH-USD': 'ETH' }
 const LABEL = 'font-number text-[10px] tracking-[0.12em] text-mut uppercase'
 const SIGNED = 'data-[sign=up]:text-up data-[sign=down]:text-down'
 const LEVERAGE_TICKS = ['1x', '2', '3', '4', '5', '6', '7', '8', '9', '10x']
@@ -248,12 +246,18 @@ function Ticket() {
 
   const typed = sizeFrom(size, unit, market)
   const exits = exitsFrom(market, takeProfit, stopLoss)
-  // The worker estimates what is typed so far; exits it cannot read yet are left out.
+  const limitPrice = (() => {
+    const steps = incrementsFor(market)
+    return steps ? parsePrice(limit, steps.price) : null
+  })()
+  // The worker estimates what is typed so far; exits it cannot read yet are left out. A limit
+  // Order is estimated at its price once one is typed.
   const inputs: TicketInputs = {
     market,
     side,
     leverage,
     size: typed,
+    ...(type === 'limit' ? { price: limitPrice } : {}),
     ...('reason' in exits ? {} : exits),
   }
   const inputsKey = JSON.stringify(inputs)
@@ -286,14 +290,13 @@ function Ticket() {
     }
     let price = 0
     if (type === 'limit') {
-      const steps = incrementsFor(market)
-      const parsed = steps ? parsePrice(limit, steps.price) : null
-      if (parsed === null) {
+      if (limitPrice === null) {
+        const steps = incrementsFor(market)
         const step = steps ? ` in steps of ${steps.price}` : ''
         setNote({ text: `Type a limit price in USD${step}.`, kind: 'block' })
         return
       }
-      price = parsed
+      price = limitPrice
     }
     if ('reason' in exits) {
       setNote({ text: exits.reason, kind: 'block' })
@@ -512,11 +515,11 @@ function Ticket() {
             />
           </div>
         </div>
-        {type === 'market' ? (
-          <div
-            ref={attachEstimate}
-            className="flex flex-col gap-1 rounded-[10px] bg-raise p-2.5 text-[12px] leading-[1.35]"
-          >
+        <div
+          ref={attachEstimate}
+          className="flex flex-col gap-1 rounded-[10px] bg-raise p-2.5 text-[12px] leading-[1.35]"
+        >
+          {type === 'market' ? (
             <dl aria-label="Estimate against the live Book" className="m-0 flex flex-col gap-1">
               <EstimateRow label="Estimated fill price" field="price" />
               <EstimateRow label="Slippage, walking the Book" field="slippage" />
@@ -524,9 +527,18 @@ function Ticket() {
               <EstimateRow label="Margin required" field="margin" />
               <EstimateRow label="Liquidation price" field="liquidation" warn />
             </dl>
-            <p data-estimate="reason" hidden className="m-0 pt-0.5 text-down" />
-          </div>
-        ) : (
+          ) : (
+            <dl aria-label="Estimate at the limit price" className="m-0 flex flex-col gap-1">
+              <EstimateRow label="Average fill price" field="price" />
+              <EstimateRow label="Crossing the Book now" field="crossing" />
+              <EstimateRow label="Fee" field="fee" />
+              <EstimateRow label="Margin required" field="margin" />
+              <EstimateRow label="Liquidation price" field="liquidation" warn />
+            </dl>
+          )}
+          <p data-estimate="reason" hidden className="m-0 pt-0.5 text-down" />
+        </div>
+        {type === 'limit' && (
           <p className="m-0 text-[12px] leading-[1.35] text-mut">
             Rests until a real Trade prints through its price, then fills at it. Fee 0.02%; a price
             that crosses the Book fills at once at 0.05%.

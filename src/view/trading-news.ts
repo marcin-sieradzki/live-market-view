@@ -7,6 +7,7 @@ import type {
   PaperCommand,
   PaperResult,
 } from '../session/protocol.ts'
+import { BASE } from './account-panel.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import { formatMoney } from './money.ts'
 
@@ -23,7 +24,6 @@ export interface Told {
   said: string
 }
 
-const BASE: Record<MarketId, string> = { 'BTC-USD': 'BTC', 'ETH-USD': 'ETH' }
 const TITLE = {
   'take-profit': 'Take-profit hit',
   'stop-loss': 'Stop-loss hit',

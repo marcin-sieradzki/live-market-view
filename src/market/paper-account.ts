@@ -715,9 +715,21 @@ function reserveFor(
   return Number(notional + fee)
 }
 
+/** A limit Order placed on an account: its crossing part filled, and what is left resting. */
+interface LimitPlaced {
+  result: FilledResult | { filled: false; resting: OrderValue }
+  /** What crossed the Book and filled at once as a taker. */
+  taken: Walk
+  /** Margin the crossing part set aside. */
+  opened: number
+  resting: RestingOrder | null
+  scale: Scale
+}
+
 /**
  * Places a limit Order (ADR 0017). One that already crosses the Book fills at once as a taker, up
  * to its price; what is left rests until a Trade prints through its price, or it is cancelled.
+ * It is placed whole or not at all: refused, nothing changes.
  */
 export function placeLimitOrder(
   account: PaperAccount,
@@ -725,6 +737,24 @@ export function placeLimitOrder(
   order: LimitOrder,
   at: number,
 ): OrderResult {
+  const copy = structuredClone(account)
+  const placed = placeLimit(copy, state, order, at)
+  if (!('taken' in placed)) return placed
+  if (order.stopLoss != null) {
+    const whole = fillRest(structuredClone(copy), order, placed)
+    if ('reason' in whole) return whole
+  }
+  Object.assign(account, copy)
+  return placed.result
+}
+
+/** Places a limit Order on this account, changing it even when refused part way: give it a copy. */
+function placeLimit(
+  account: PaperAccount,
+  state: MarketState,
+  order: LimitOrder,
+  at: number,
+): LimitPlaced | Refusal {
   const { market, side, size, price } = order
   const { leverage = 1 } = order
   const badLeverage = leverageRefusal(order)
@@ -749,30 +779,29 @@ export function placeLimitOrder(
     const notional = divide(BigInt(price) * BigInt(units) * scale.num, scale.den)
     if (notional < BigInt(MIN_ORDER)) return refuse('An Order must be at least $10.')
   }
-  // Taker fees on the crossing part may cost more than the maker fee the reserve counts on.
-  const worst = reserveFor(account, order, units, price, scale)
-  const takerExtra = Number(
-    divide(BigInt(price) * BigInt(units) * scale.num * 3n, scale.den * TAKER_FEE.of),
-  )
-  if (worst + takerExtra > account.balance)
-    return refuse('This Order needs more than the available balance.')
 
   const book = side === 'buy' ? data.book.asks : data.book.bids
   const taken = walk(book, { units }, scale, { side, price })
   let result: FilledResult | null = null
+  let opened = 0
   if (taken.units > 0) {
     const settled = settle(account, order, taken, scale, ORDER, { reason: 'manual', at })
-    if (!settled.result.filled) return settled.result
+    if (!settled.result.filled) return settled.result as Refusal
     result = settled.result
+    opened = settled.opened
     markEquity(account, state)
   }
   const left = units - taken.units
-  if (left === 0) return result!
+  if (left === 0) return { result: result!, taken, opened, resting: null, scale }
   if (account.orders.length >= MAX_ORDERS) {
     const full = `At most ${MAX_ORDERS} Orders can rest at once.`
-    return result ? { ...result, unrested: full } : refuse(full)
+    if (!result) return refuse(full)
+    return { result: { ...result, unrested: full }, taken, opened, resting: null, scale }
   }
-  const reserved = Math.min(account.balance, reserveFor(account, order, left, price, scale))
+  // Set aside after the crossing part settled: it may have filled better, and cost more, than
+  // the limit price.
+  const reserved = reserveFor(account, order, left, price, scale)
+  if (reserved > account.balance) return refuse('This Order needs more than the available balance.')
   const resting: RestingOrder = {
     id: account.nextOrderId++,
     market,
@@ -788,7 +817,39 @@ export function placeLimitOrder(
   account.balance -= reserved
   account.orders.push(resting)
   const shown = orderValue(resting, state)
-  return result ? { ...result, resting: shown } : { filled: false, resting: shown }
+  return {
+    result: result ? { ...result, resting: shown } : { filled: false, resting: shown },
+    taken,
+    opened,
+    resting,
+    scale,
+  }
+}
+
+/**
+ * Fills a placed limit Order's resting part at its price, as maker, on this account (a copy):
+ * what that adds, or why the Position it leaves could not keep the Order's Stop-loss.
+ */
+function fillRest(
+  account: PaperAccount,
+  order: LimitOrder,
+  { resting, scale }: LimitPlaced,
+): { opened: number; fee: number } | Refusal {
+  let opened = 0
+  let fee = 0
+  const rest = resting && account.orders.find((o) => o.id === resting.id)
+  if (rest) {
+    account.balance += rest.reserved
+    account.orders.splice(account.orders.indexOf(rest), 1)
+    const taken = atOnePrice(rest.price, rest.size)
+    const settled = settle(account, rest, taken, scale, MAKER, UNTIMED)
+    if (!settled.result.filled) return settled.result as Refusal
+    opened = settled.opened
+    fee = settled.result.fee
+  }
+  const position = account.positions[order.market]
+  const why = order.stopLoss != null && position ? stopLossRefusal(position, scale) : null
+  return why ? refuse(why) : { opened, fee }
 }
 
 /** Cancels a resting Order, returning what it set aside to the balance. */
@@ -1118,9 +1179,16 @@ export function valueAccount(account: PaperAccount, state: MarketState): Account
 }
 
 /** What the ticket has typed so far: an Order whose size may still be empty. */
-export type Ticket = Omit<MarketOrder, 'size'> & { size: MarketOrder['size'] | null }
+export type Ticket = Omit<MarketOrder, 'size'> & {
+  size: MarketOrder['size'] | null
+  /** A limit Order's price in ticks, null until one is typed; left out for a market Order. */
+  price?: number | null
+}
 
-/** The Fill a market Order would get now, with what it costs beyond the fee (ADR 0017). */
+/**
+ * The Fill an Order would get now, with what it costs beyond the fee (ADR 0017). A limit Order's
+ * is its crossing part's Fill on the Book now and its resting part's at its limit price.
+ */
 export type Estimate = Extract<OrderResult, { filled: true }> & {
   /** The best price on the side it takes from, in ticks. */
   best: number
@@ -1130,6 +1198,8 @@ export type Estimate = Extract<OrderResult, { filled: true }> & {
   margin: number
   /** The liquidation price of the Position it leaves, in ticks; null when none or no Position. */
   liquidation: number | null
+  /** A limit Order's units that rest and fill at its price as maker; none for a market Order. */
+  rests?: number
 }
 
 export interface TicketEstimate {
@@ -1160,43 +1230,121 @@ function estimateOrder(
   state: MarketState,
   ticket: Ticket,
 ): TicketEstimate['order'] {
-  const { size } = ticket
-  if (!size) return null
-  const order: MarketOrder = { ...ticket, size }
+  const { size, price, ...rest } = ticket
+  if (!size || price === null) return null
+  if (price !== undefined) return estimateLimit(account, state, { ...rest, size, price })
+  const order: MarketOrder = { ...rest, size }
   const badLeverage = leverageRefusal(order)
   if (badLeverage) return badLeverage
   // The History plays no part in a Fill: leave it out of the copy.
   const copy = structuredClone({ ...account, history: [] })
   const { result, opened, best } = fill(copy, state, order, ORDER)
-  if (!result.filled)
-    return { filled: false, reason: result.reason ?? 'This Order cannot be placed.' }
-  const position = copy.positions[order.market]
-  const { increments } = state.markets[order.market]
+  if (!result.filled) return result as Refusal
   return {
     ...result,
     best,
     slippage: Math.abs(result.price - best),
     margin: opened,
-    liquidation: position && increments ? liquidationPrice(position, scaleOf(increments)) : null,
+    liquidation: liquidationAfter(copy, state, order.market),
+  }
+}
+
+function liquidationAfter(account: PaperAccount, state: MarketState, market: MarketId) {
+  const position = account.positions[market]
+  const { increments } = state.markets[market]
+  return position && increments ? liquidationPrice(position, scaleOf(increments)) : null
+}
+
+/** A limit Order placed on a copy, its resting part then filled at its price as maker. */
+function estimateLimit(
+  account: PaperAccount,
+  state: MarketState,
+  order: LimitOrder,
+): Estimate | Refusal {
+  const copy = structuredClone({ ...account, history: [] })
+  const placed = placeLimit(copy, state, order, 0)
+  if (!('taken' in placed)) return placed
+  const rested = fillRest(copy, order, placed)
+  if ('reason' in rested) return rested
+  const { taken, resting, scale, result } = placed
+  const rests = resting?.size ?? 0
+  const units = taken.units + rests
+  const priceUnits = taken.priceUnits + BigInt(order.price) * BigInt(rests)
+  const crossed = result.filled ? result : null
+  const best = taken.fills[0]?.price ?? order.price
+  return {
+    filled: true,
+    market: order.market,
+    side: order.side,
+    size: units,
+    price: Number(divide(priceUnits, BigInt(units))),
+    notional: Number(divide(priceUnits * scale.num, scale.den)),
+    fee: (crossed?.fee ?? 0) + rested.fee,
+    levels: taken.fills.length,
+    best,
+    slippage: crossed ? Math.abs(crossed.price - best) : 0,
+    margin: placed.opened + rested.opened,
+    liquidation: liquidationAfter(copy, state, order.market),
+    rests,
   }
 }
 
 const MONEY_PER_CENT = 10_000n
 
+/** Money rounded down to the cent. */
+const downToCent = (money: bigint) =>
+  money <= 0n ? 0 : Number((money / MONEY_PER_CENT) * MONEY_PER_CENT)
+
+/** One side of the Book with its best `units` already taken, as the reducing part of an Order takes them. */
+function bookAfter(side: BookSide, units: number): BookSide {
+  const prices = [...side.prices]
+  const sizes = new Map(side.sizes)
+  let left = units
+  while (left > 0 && prices.length > 0) {
+    const price = prices.at(-1)!
+    const resting = sizes.get(price)!
+    if (resting > left) {
+      sizes.set(price, resting - left)
+      break
+    }
+    left -= resting
+    prices.pop()
+  }
+  return { ...side, prices, sizes }
+}
+
+/**
+ * The largest Order the ticket's side allows: all of an opposite Position, which reducing needs
+ * no margin for, and what the free balance opens beyond it at the ticket's leverage, margin and
+ * taker fee included. A limit Order's size is worked out at its limit price.
+ */
 function largestOrder(
   account: PaperAccount,
   state: MarketState,
-  { market, side, leverage = 1 }: Ticket,
+  { market, side, leverage = 1, price }: Ticket,
 ): TicketEstimate['max'] {
   const data = state.markets[market]
-  if (!data.increments || data.book.seq < 0 || data.book.stale) return null
-  if (leverageRefusal({ leverage })) return null
+  if (bookRefusal(state, market) || leverageRefusal({ leverage })) return null
   const book = side === 'buy' ? data.book.asks : data.book.bids
   if (book.prices.length === 0) return null
+  const scale = scaleOf(data.increments!)
+  const held = account.positions[market]
+  const reducible = held && held.side !== positionSideOf(side) ? held.size : 0
   // notional ÷ leverage + fee ≤ balance, a millionth under for rounding, down to the cent.
   const lev = BigInt(leverage)
-  const exact =
-    (BigInt(account.balance) * lev * TAKER_FEE.of) / (TAKER_FEE.of + TAKER_FEE.per * lev) - 1n
-  const usd = exact <= 0n ? 0 : Number((exact / MONEY_PER_CENT) * MONEY_PER_CENT)
-  return { usd, units: walk(book, { usd }, scaleOf(data.increments)).units }
+  const opening = downToCent(
+    (BigInt(account.balance) * lev * TAKER_FEE.of) / (TAKER_FEE.of + TAKER_FEE.per * lev) - 1n,
+  )
+  if (price != null) {
+    if (!Number.isSafeInteger(price) || price <= 0) return null
+    const each = BigInt(price) * scale.num
+    const reduceUsd = (BigInt(reducible) * each) / scale.den
+    const units = reducible + Number((BigInt(opening) * scale.den) / each)
+    return { usd: downToCent(reduceUsd) + opening, units }
+  }
+  if (reducible === 0) return { usd: opening, units: walk(book, { usd: opening }, scale).units }
+  const reduced = walk(book, { units: reducible }, scale)
+  const opened = walk(bookAfter(book, reduced.units), { usd: opening }, scale)
+  const reduceUsd = (reduced.priceUnits * scale.num) / scale.den
+  return { usd: downToCent(reduceUsd) + opening, units: reduced.units + opened.units }
 }

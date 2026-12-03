@@ -1,5 +1,5 @@
-import type { MarketId, Ticket, TicketEstimate } from '../session/protocol.ts'
-import { incrementsFor } from './account-panel.ts'
+import type { Estimate, Increments, MarketId, Ticket, TicketEstimate } from '../session/protocol.ts'
+import { BASE, incrementsFor } from './account-panel.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import { formatMoney, parseMoney } from './money.ts'
 import { trading } from './trading-bridge.ts'
@@ -12,8 +12,6 @@ import { trading } from './trading-bridge.ts'
 
 /** What the size field is typed in: dollars, or the Market's base currency. */
 export type SizeUnit = 'usd' | 'base'
-
-const BASE: Record<MarketId, string> = { 'BTC-USD': 'BTC', 'ETH-USD': 'ETH' }
 
 /**
  * The typed size as the worker takes it: dollars as money, or base currency as size units,
@@ -95,13 +93,14 @@ function write(element: Element, text: string): void {
 }
 
 /** Each field's text for an estimate, '—' where there is nothing to show. */
-function fieldsOf(estimate: TicketEstimate | null): Record<string, string> {
+export function estimateFields(estimate: TicketEstimate | null): Record<string, string> {
   const order = estimate?.order
   if (!order?.filled) {
     return {
       hint: '',
       price: '—',
       slippage: '—',
+      crossing: '—',
       fee: '—',
       margin: '—',
       liquidation: '—',
@@ -119,11 +118,27 @@ function fieldsOf(estimate: TicketEstimate | null): Record<string, string> {
       : `≈ ${formatMoney(order.notional)}`,
     price: price(order.price),
     slippage: `${bps} bps · ${levels}`,
+    crossing: crossingText(order, steps),
     fee: formatMoney(order.fee),
     margin: formatMoney(order.margin),
     liquidation: price(order.liquidation),
     reason: '',
   }
+}
+
+/** What of a limit Order crosses the Book now, as a taker; the rest rests as maker. */
+function crossingText(order: Estimate, steps: Increments | null): string {
+  if (order.rests === undefined) return '—'
+  const crossed = order.size - order.rests
+  if (crossed === 0) return 'None: it rests, 0.02% maker'
+  const levels = order.levels === 1 ? '1 Level' : `${order.levels} Levels`
+  const what =
+    order.rests === 0
+      ? 'All of it'
+      : steps
+        ? `${formatUnitsTo(crossed, steps.size, 3).replace(/\.?0+$/, '')} ${BASE[order.market]}`
+        : 'Part of it'
+  return `${what} over ${levels} at 0.05% taker`
 }
 
 /** Writes the latest estimate; cheap when it has not changed. Called by the frame loop. */
@@ -133,7 +148,7 @@ export function paintEstimate(): void {
   if (!changed) return
   changed = false
   painted = estimate
-  const fields = fieldsOf(estimate)
+  const fields = estimateFields(estimate)
   for (const root of roots) {
     for (const field of root.querySelectorAll<HTMLElement>('[data-estimate]')) {
       const text = fields[field.dataset.estimate ?? '']

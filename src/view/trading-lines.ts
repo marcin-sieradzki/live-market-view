@@ -1,4 +1,5 @@
 import type { AccountView, Increments, MarketId } from '../session/protocol.ts'
+import { BASE } from './account-panel.ts'
 import { priceY, type ChartLayout } from './chart-painter.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import { formatMoney } from './money.ts'
@@ -16,8 +17,6 @@ export interface ChartLine {
   /** The short tag at its right end. */
   tag: string
 }
-
-const BASE: Record<MarketId, string> = { 'BTC-USD': 'BTC', 'ETH-USD': 'ETH' }
 
 /**
  * The lines the shown Market gets, painted bottom-most first: liquidation, Stop-loss,
