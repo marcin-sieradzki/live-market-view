@@ -100,6 +100,8 @@ describe('the Paper account', () => {
         liquidation: null,
         takeProfit: null,
         stopLoss: null,
+        atTakeProfit: null,
+        atStopLoss: null,
       },
     ])
     expect(value.unrealised).toBe(usd(-0.0025))
@@ -474,7 +476,8 @@ describe('Liquidation', () => {
         size: BTC,
         price: 9042,
         fee: usd(0.04521),
-        realised: usd(-9.58),
+        // After both fees, as the History has it.
+        pnl: usd(-9.58 - 0.04521 - 0.05),
         returned: usd(10 - 9.58 - 0.04521),
       },
     ])
@@ -598,6 +601,9 @@ describe('Take-profit and Stop-loss on the Paper account', () => {
     expect(valueAccount(account, tight()).positions[0]).toMatchObject({
       takeProfit: 10500,
       stopLoss: 9500,
+      // Closed there: ±$5 on the price, less $0.05 to open and the 0.05% to close.
+      atTakeProfit: usd(5 - 0.05 - 0.0525),
+      atStopLoss: usd(-5 - 0.05 - 0.0475),
     })
   })
 
@@ -635,7 +641,7 @@ describe('Take-profit and Stop-loss on the Paper account', () => {
       side: 'long',
       size: BTC,
       price: 10600,
-      realised: usd(6),
+      pnl: usd(6 - 0.05 - 0.053),
     })
     expect(valueAccount(account, up).positions).toEqual([])
     // +$6, less $0.05 to open and $0.053 to close.
@@ -764,6 +770,67 @@ describe('Take-profit and Stop-loss on the Paper account', () => {
       filled: false,
       reason: 'Take-profit and Stop-loss go with an Order that opens or adds to a Position.',
     })
+  })
+})
+
+describe('isolated margin on every close (ADR 0017)', () => {
+  /** Long 1 BTC from 100.00 at 10x: $10 of margin, $0.05 fee, liquidation price 90.45. */
+  function leveragedLong(stopLoss?: number) {
+    const account = createPaperAccount()
+    const state = bookOf([9999, 10 * BTC], [10000, 10 * BTC])
+    const result = placeMarketOrder(account, state, {
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: usd(100) },
+      leverage: 10,
+      ...(stopLoss === undefined ? {} : { stopLoss }),
+    })
+    return { account, state, result }
+  }
+  const gapped = () => bookOf([8000, 10 * BTC], [8001, 10 * BTC])
+  const trade = (account: PaperAccount, state: MarketState, price: number) =>
+    applyMarketEvent(account, state, {
+      kind: 'trade',
+      seq: 0,
+      receivedAt: 0,
+      market: 'BTC-USD',
+      tradeId: 1,
+      price,
+      size: 1,
+      side: 'sell',
+      time: 0,
+    })
+
+  it('caps a Stop-loss filled past the liquidation price at the Position’s margin', () => {
+    const { account } = leveragedLong(9100)
+    const before = valueAccount(account, gapped()).balance
+    // The price gaps to 80.00: the Stop-loss fills there, $20 lost on $10 of margin.
+    const [closed] = trade(account, gapped(), 8000)
+    expect(closed).toMatchObject({ reason: 'stop-loss', returned: 0, pnl: usd(-10 - 0.05) })
+    expect(valueAccount(account, gapped()).balance).toBe(before)
+    expect(account.history.at(-1)?.pnl).toBe(usd(-10 - 0.05))
+  })
+
+  it('caps a manual close past the liquidation price at the Position’s margin', () => {
+    const { account } = leveragedLong()
+    const before = account.balance
+    const result = closePosition(account, gapped(), 'BTC-USD')
+    expect(result).toMatchObject({ filled: true, pnl: usd(-10 - 0.05) })
+    expect(account.balance).toBe(before)
+  })
+
+  it('refuses a Stop-loss beyond the liquidation price, on an Order or on the Position', () => {
+    expect(leveragedLong(9000).result).toEqual({
+      filled: false,
+      reason: "A long's Stop-loss must be above its liquidation price.",
+    })
+    const { account, state } = leveragedLong()
+    expect(
+      setExits(account, state, { market: 'BTC-USD', takeProfit: null, stopLoss: 9045 }),
+    ).toEqual({ set: false, reason: "A long's Stop-loss must be above its liquidation price." })
+    expect(
+      setExits(account, state, { market: 'BTC-USD', takeProfit: null, stopLoss: 9046 }),
+    ).toEqual({ set: true })
   })
 })
 

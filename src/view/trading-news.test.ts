@@ -6,7 +6,7 @@ const steps: Increments = { price: '0.01', size: '0.00000001' }
 const USD = 1_000_000
 
 describe('what a toast and the live region say about the Paper account (ADR 0017)', () => {
-  it('tells a Take-profit with its P&L, and announces it without the price', () => {
+  it('tells a Take-profit with its P&L after fees, and announces it without the price', () => {
     const told = describeNews(
       {
         reason: 'take-profit',
@@ -15,7 +15,7 @@ describe('what a toast and the live region say about the Paper account (ADR 0017
         size: 3_090_000,
         price: 9_747_800,
         fee: 1_500_000,
-        realised: 12 * USD,
+        pnl: 12 * USD,
         returned: 1_010 * USD,
       },
       steps,
@@ -36,7 +36,7 @@ describe('what a toast and the live region say about the Paper account (ADR 0017
       size: 43_870_000,
       price: 341_818,
       fee: 750_000,
-      realised: -9_010_000,
+      pnl: -9_010_000,
       returned: 0,
     } as const
     expect(describeNews({ ...closed, reason: 'stop-loss' }, steps)).toMatchObject({
@@ -86,7 +86,7 @@ describe('what a toast and the live region say about the Paper account (ADR 0017
           size: 1,
           price: 1,
           fee: 0,
-          realised: -USD,
+          pnl: -USD,
           returned: 0,
         },
         null,
@@ -117,9 +117,13 @@ describe('what a toast and the live region say about the Paper account (ADR 0017
       tone: 'down',
       said: 'Order filled: sold 0.01000 BTC.',
     })
-    expect(describeReply({ do: 'close', market: 'BTC-USD' }, fill, steps)).toMatchObject({
+    // A close says its P&L after fees, the same as its row in the History.
+    const closed = { ...fill, pnl: -1_250_000 }
+    expect(describeReply({ do: 'close', market: 'BTC-USD' }, closed, steps)).toEqual({
       title: 'Position closed',
-      said: 'BTC-USD Position closed: sold 0.01000 BTC.',
+      body: 'Sold 0.01000 BTC at 100,000.00 across 2 Levels, P&L -$1.25, fee $0.50',
+      tone: 'down',
+      said: 'BTC-USD Position closed: sold 0.01000 BTC, P&L -$1.25.',
     })
   })
 
@@ -154,7 +158,7 @@ describe('what the account did while the tab was closed, told once on load (ADR 
           size: 1_000_000,
           price: 5_690_000,
           fee: 280_000,
-          realised: -2_500_000,
+          pnl: -2_500_000,
           returned: 0,
         },
         {
@@ -190,7 +194,7 @@ describe('what the account did while the tab was closed, told once on load (ADR 
       size: 1,
       price: 1,
       fee: 0,
-      realised: 0,
+      pnl: 0,
       returned: 0,
     } as const
     expect(describeAway([liquidation], () => null)).toMatchObject({

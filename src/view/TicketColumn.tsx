@@ -117,7 +117,8 @@ function describe(result: OrderResult): { text: string; kind: 'done' | 'block' }
   const size = formatUnitsTo(result.size, steps.size, 5)
   const price = formatUnits(result.price, steps.price)
   const levels = result.levels === 1 ? '1 Level' : `${result.levels} Levels`
-  let text = `${verb} ${size} ${BASE[result.market]} at ${price} across ${levels}, fee ${formatMoney(result.fee)}.`
+  const pnl = result.pnl === undefined ? '' : `, P&L ${formatMoney(result.pnl, true)}`
+  let text = `${verb} ${size} ${BASE[result.market]} at ${price} across ${levels}${pnl}, fee ${formatMoney(result.fee)}.`
   if (result.resting) text += ` The other ${restingText(result.resting)} rests in Orders.`
   if (result.unrested) text += ` ${result.unrested}`
   return { text, kind: 'done' }

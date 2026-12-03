@@ -171,6 +171,8 @@ export interface FilledResult {
   resting?: OrderValue
   /** Why the left-over part of a crossing limit could not rest. */
   unrested?: string
+  /** Realised P&L after fees of what this Fill closed, as the History has it; none when it closed nothing. */
+  pnl?: number
 }
 /** A Position's Take-profit and Stop-loss, as set or cleared on the Positions tab. */
 export interface Exits {
@@ -208,6 +210,12 @@ export interface PositionValue {
   takeProfit: number | null
   stopLoss: number | null
   /**
+   * The P&L after both fees were the whole Position closed at its Take-profit or Stop-loss price
+   * (the taker fee to close, the loss capped at its margin); null when that exit is unset.
+   */
+  atTakeProfit: number | null
+  atStopLoss: number | null
+  /**
    * Set while the Market's Book is Stale: its prices are paused, and no Fill, Take-profit,
    * Stop-loss or Liquidation happens on it until the Book is rebuilt (ADR 0007).
    */
@@ -224,8 +232,8 @@ export interface Closed {
   /** The average fill price, rounded to the tick. */
   price: number
   fee: number
-  /** P&L on the price, before the fee. */
-  realised: number
+  /** Realised P&L after both fees, as the History has it for the same close. */
+  pnl: number
   /** What went back to the balance: the margin left after the loss and the fee, never below 0. */
   returned: number
 }
@@ -376,7 +384,7 @@ function refuse(reason: string): Refusal {
 
 /** A refused Fill: nothing changed. */
 function refused(reason: string): Filled {
-  return { result: refuse(reason), realised: 0, returned: 0, opened: 0, best: 0 }
+  return { result: refuse(reason), pnl: 0, returned: 0, opened: 0, best: 0 }
 }
 
 /** The Position an Order on this side opens or adds to. */
@@ -420,19 +428,17 @@ function leverageRefusal({ leverage = 1 }: { leverage?: number }): Refusal | nul
 interface FillRules {
   /** The fee: taker when it takes from the Book, maker for a resting Order's Fill. */
   rate: Rate
-  /** Keeps a loss past the Position's margin off the free balance, as a Liquidation must. */
-  isolated: boolean
   /** Refuses under $10, as for an Order the person places; a close or Liquidation takes any size. */
   minimum: boolean
 }
-const ORDER: FillRules = { rate: TAKER_FEE, isolated: false, minimum: true }
-const CLOSE: FillRules = { rate: TAKER_FEE, isolated: false, minimum: false }
-const LIQUIDATION: FillRules = { rate: TAKER_FEE, isolated: true, minimum: false }
-const MAKER: FillRules = { rate: MAKER_FEE, isolated: false, minimum: false }
+const ORDER: FillRules = { rate: TAKER_FEE, minimum: true }
+const CLOSE: FillRules = { rate: TAKER_FEE, minimum: false }
+const MAKER: FillRules = { rate: MAKER_FEE, minimum: false }
 
 interface Filled {
   result: OrderResult
-  realised: number
+  /** Realised P&L after fees of what it closed; 0 when it closed nothing. */
+  pnl: number
   returned: number
   /** Margin newly set aside for the part that opened or added to a Position. */
   opened: number
@@ -479,7 +485,7 @@ function settle(
   order: Omit<MarketOrder, 'size'>,
   taken: Taken,
   scale: Scale,
-  { rate, isolated }: FillRules,
+  { rate }: FillRules,
   { reason, at }: Closing,
   /** A market Order's exits refuse it when it only reduces; a limit Order's are then dropped. */
   exitsMustOpen = false,
@@ -505,7 +511,6 @@ function settle(
 
   let balance = account.balance - fee
   let next: Position | undefined = held
-  let realised = 0
   let opened = 0
   let trade: ClosedTrade | null = null
   if (held && closingUnits > 0) {
@@ -514,10 +519,10 @@ function settle(
     const cost = all ? held.cost : mulDiv(held.cost, closingUnits, held.size)
     const margin = all ? held.margin : mulDiv(held.margin, closingUnits, held.size)
     const entryFees = all ? heldFees : mulDiv(heldFees, closingUnits, held.size)
-    realised = held.side === 'long' ? closeNotional - cost : cost - closeNotional
-    let back = margin + realised - closeFee
-    // Isolated margin: what the Position lost past its own margin is not the balance's to pay.
-    if (isolated) back = Math.max(back, 0)
+    const realised = held.side === 'long' ? closeNotional - cost : cost - closeNotional
+    // Isolated margin, on every close: what the Position lost past its own margin (a gap past
+    // its liquidation price) is not the balance's to pay.
+    const back = Math.max(margin + realised - closeFee, 0)
     balance = account.balance - (fee - closeFee) + back
     next = all
       ? undefined
@@ -566,6 +571,8 @@ function settle(
         }
     if (order.takeProfit != null) next.takeProfit = order.takeProfit
     if (order.stopLoss != null) next.stopLoss = order.stopLoss
+    const beyond = exitsMustOpen && order.stopLoss != null && stopLossRefusal(next, scale)
+    if (beyond) return refused(beyond)
   }
   const returned = balance - account.balance
   account.balance = balance
@@ -582,7 +589,8 @@ function settle(
     fee,
     levels: taken.fills.length,
   }
-  return { result, realised, returned, opened, best: taken.fills[0]!.price }
+  if (trade) result.pnl = trade.pnl
+  return { result, pnl: trade?.pnl ?? 0, returned, opened, best: taken.fills[0]!.price }
 }
 
 /** Closes the Market's Position at market, walking the Book. */
@@ -817,6 +825,30 @@ function badExits(
   return null
 }
 
+/** The P&L after fees of closing the whole Position at one price as a taker, as `settle` works it. */
+function pnlClosedAt(position: Position, price: number | null, scale: Scale): number | null {
+  if (price === null) return null
+  const priceUnits = BigInt(price) * BigInt(position.size)
+  const notional = Number(divide(priceUnits * scale.num, scale.den))
+  const fee = Number(divide(priceUnits * scale.num * TAKER_FEE.per, scale.den * TAKER_FEE.of))
+  const realised = position.side === 'long' ? notional - position.cost : position.cost - notional
+  const back = Math.max(position.margin + realised - fee, 0)
+  return back - position.margin - (position.fees ?? 0)
+}
+
+/**
+ * Why the Position's Stop-loss lies at or beyond its liquidation price, or null: Liquidation
+ * would always come first, so such a Stop-loss could never fill.
+ */
+function stopLossRefusal(position: Position, scale: Scale): string | null {
+  const { stopLoss, side } = position
+  const liquidation = liquidationPrice(position, scale)
+  if (stopLoss == null || liquidation === null) return null
+  const long = side === 'long'
+  if (long ? stopLoss > liquidation : stopLoss < liquidation) return null
+  return `A ${side}'s Stop-loss must be ${long ? 'above' : 'below'} its liquidation price.`
+}
+
 /**
  * Sets or clears the Market's Take-profit and Stop-loss: a Take-profit on the side the Position
  * gains, a Stop-loss on the side it loses, each judged against the Mid price.
@@ -827,7 +859,12 @@ export function setExits(account: PaperAccount, state: MarketState, exits: Exits
   const twice = twiceMid(state, exits.market)
   if (twice === null && (exits.takeProfit !== null || exits.stopLoss !== null))
     return { set: false, reason: 'The Book has not arrived yet.' }
-  const why = twice === null ? null : badExits(held.side, exits, twice)
+  const { increments } = state.markets[exits.market]
+  const why =
+    (twice === null ? null : badExits(held.side, exits, twice)) ??
+    (increments
+      ? stopLossRefusal({ ...held, stopLoss: exits.stopLoss }, scaleOf(increments))
+      : null)
   if (why) return { set: false, reason: why }
   held.takeProfit = exits.takeProfit
   held.stopLoss = exits.stopLoss
@@ -928,7 +965,7 @@ function closeOn(
     account,
     state,
     { market, side: closingSideOf(position), size: { units: position.size } },
-    reason === 'liquidation' ? LIQUIDATION : CLOSE,
+    CLOSE,
     { reason, at: event.receivedAt },
   )
   return filled.result.filled ? [closed(reason, market, position.side, filled)] : []
@@ -938,10 +975,10 @@ function closed(
   reason: Closed['reason'],
   market: MarketId,
   side: PositionSide,
-  { result, realised, returned }: Filled,
+  { result, pnl, returned }: Filled,
 ): Closed {
   const { size, price, fee } = result as FilledResult
-  return { reason, market, side, size, price, fee, realised, returned }
+  return { reason, market, side, size, price, fee, pnl, returned }
 }
 
 /** The whole size taken at one price, as a Candle's crossing gives it. */
@@ -967,9 +1004,8 @@ export function closeAt(
   const position = account.positions[market]
   if (!position) return null
   const taken = atOnePrice(price, position.size)
-  const rules = reason === 'liquidation' ? LIQUIDATION : CLOSE
   const order = { market, side: closingSideOf(position) }
-  const filled = settle(account, order, taken, scaleOf(increments), rules, { reason, at })
+  const filled = settle(account, order, taken, scaleOf(increments), CLOSE, { reason, at })
   return filled.result.filled ? closed(reason, market, position.side, filled) : null
 }
 
@@ -1035,7 +1071,13 @@ export function valueAccount(account: PaperAccount, state: MarketState): Account
     let mid: number | null = null
     let entry = 0
     let liquidation: number | null = null
+    const takeProfit = position.takeProfit ?? null
+    const stopLoss = position.stopLoss ?? null
+    let atTakeProfit: number | null = null
+    let atStopLoss: number | null = null
     if (scale) {
+      atTakeProfit = pnlClosedAt(position, takeProfit, scale)
+      atStopLoss = pnlClosedAt(position, stopLoss, scale)
       liquidation = liquidationPrice(position, scale)
       entry = Number(divide(BigInt(position.cost) * scale.den, BigInt(position.size) * scale.num))
       if (twice !== null) {
@@ -1055,8 +1097,10 @@ export function valueAccount(account: PaperAccount, state: MarketState): Account
       margin: position.margin,
       unrealised: pnl,
       liquidation,
-      takeProfit: position.takeProfit ?? null,
-      stopLoss: position.stopLoss ?? null,
+      takeProfit,
+      stopLoss,
+      atTakeProfit,
+      atStopLoss,
       ...(data.book.stale ? { paused: true as const } : {}),
     })
   }

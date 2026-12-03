@@ -51,11 +51,12 @@ function fillText(fill: FilledResult, steps: Increments | null): { did: string; 
 export function describeNews(event: AccountEvent, steps: Increments | null): Told {
   if (event.reason === 'limit') {
     const { did, at } = fillText(event, steps)
+    const pnl = event.pnl === undefined ? '' : `, P&L ${formatMoney(event.pnl, true)}`
     return {
       title: 'Limit Order filled',
-      body: `${did}${at}, fee ${formatMoney(event.fee)}`,
+      body: `${did}${at}${pnl}, fee ${formatMoney(event.fee)}`,
       tone: event.side === 'buy' ? 'up' : 'down',
-      said: `Limit Order filled: ${lower(did)}.`,
+      said: `Limit Order filled: ${lower(did)}${pnl}.`,
     }
   }
   const title = TITLE[event.reason]
@@ -63,7 +64,8 @@ export function describeNews(event: AccountEvent, steps: Increments | null): Tol
   const what = steps
     ? `${side} ${sizeText(event.size, event.market, steps)} closed at ${formatUnits(event.price, steps.price)}`
     : `${side} closed`
-  const pnl = formatMoney(event.realised, true)
+  // After both fees, as the History shows the same close.
+  const pnl = formatMoney(event.pnl, true)
   const outcome =
     event.reason === 'liquidation'
       ? `${formatMoney(event.returned)} of its margin returned`
@@ -90,13 +92,15 @@ export function describeReply(
   const { did, at } = fillText(result, steps)
   const levels = result.levels === 1 ? '1 Level' : `${result.levels} Levels`
   const closed = command.do === 'close'
+  // What it closed, after fees, as the History shows it.
+  const pnl = result.pnl === undefined ? '' : `, P&L ${formatMoney(result.pnl, true)}`
   return {
     title: closed ? 'Position closed' : 'Order filled',
-    body: `${did}${at}${steps ? ` across ${levels}` : ''}, fee ${formatMoney(result.fee)}`,
+    body: `${did}${at}${steps ? ` across ${levels}` : ''}${pnl}, fee ${formatMoney(result.fee)}`,
     tone: result.side === 'buy' ? 'up' : 'down',
     said: closed
-      ? `${result.market} Position closed: ${lower(did)}.`
-      : `Order filled: ${lower(did)}.`,
+      ? `${result.market} Position closed: ${lower(did)}${pnl}.`
+      : `Order filled: ${lower(did)}${pnl}.`,
   }
 }
 
@@ -115,7 +119,7 @@ export function describeAway(
     const what = event.reason === 'limit' ? 'Limit Order filled' : TITLE[event.reason]
     const steps = stepsFor(event.market)
     const at = steps ? ` at ${formatUnits(event.price, steps.price)}` : ''
-    const pnl = event.reason === 'limit' ? '' : `, P&L ${formatMoney(event.realised, true)}`
+    const pnl = event.pnl === undefined ? '' : `, P&L ${formatMoney(event.pnl, true)}`
     shown.push(`${what} on ${event.market}${at}${pnl}.`)
     said.push(`${what} on ${event.market}${pnl}.`)
     if (event.reason === 'liquidation') tone = 'warn'

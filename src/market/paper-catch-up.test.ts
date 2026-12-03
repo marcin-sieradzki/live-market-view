@@ -80,7 +80,7 @@ describe('catching up the time the tab was closed (ADR 0017)', () => {
         size: BTC,
         price: 9500,
         fee: usd(0.0475),
-        realised: usd(-5),
+        pnl: usd(-5 - 0.05 - 0.0475),
         returned: usd(95 - 0.0475),
       },
     ])
@@ -110,7 +110,9 @@ describe('catching up the time the tab was closed (ADR 0017)', () => {
   it('closes a long at its Take-profit price when a Candle trades up through it', () => {
     const account = long({ takeProfit: 10500, stopLoss: 9500 })
     const events = caughtUp(account, [candle(1, 10000, 10600, 9900, 10550)])
-    expect(events).toMatchObject([{ reason: 'take-profit', price: 10500, realised: usd(5) }])
+    expect(events).toMatchObject([
+      { reason: 'take-profit', price: 10500, pnl: usd(5 - 0.05 - 0.0525) },
+    ])
     expect(account.positions).toEqual({})
   })
 
@@ -139,7 +141,7 @@ describe('catching up the time the tab was closed (ADR 0017)', () => {
     expect(liquidation).toBe(9045)
     const events = caughtUp(account, [candle(1, 10000, 10000, 8000, 8500)])
     expect(events).toMatchObject([
-      { reason: 'liquidation', side: 'long', price: 9045, realised: usd(-9.55) },
+      { reason: 'liquidation', side: 'long', price: 9045, pnl: usd(-9.55 - 0.05 - 0.045225) },
     ])
     expect(account.positions).toEqual({})
     // What was left of the margin, less the fee, came back; nothing past it was taken.
@@ -147,7 +149,9 @@ describe('catching up the time the tab was closed (ADR 0017)', () => {
   })
 
   it('liquidates before a Stop-loss that lies beyond the liquidation price', () => {
-    const account = long({ stopLoss: 8800 }, 10)
+    // Set before such a Stop-loss was refused, as an older save may hold one.
+    const account = long({}, 10)
+    account.positions['BTC-USD']!.stopLoss = 8800
     const events = caughtUp(account, [candle(1, 10000, 10000, 8000, 8500)])
     expect(events).toMatchObject([{ reason: 'liquidation', price: 9045 }])
   })

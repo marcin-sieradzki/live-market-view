@@ -19,28 +19,10 @@ export interface ChartLine {
 
 const BASE: Record<MarketId, string> = { 'BTC-USD': 'BTC', 'ETH-USD': 'ETH' }
 
-/** An increment ("0.01") as its digits and its decimal places. */
-function step(increment: string): { digits: bigint; places: number } {
-  const dot = increment.indexOf('.')
-  return {
-    digits: BigInt(increment.replace('.', '')),
-    places: dot === -1 ? 0 : increment.length - dot - 1,
-  }
-}
-
-/** Money (millionths of a dollar) for `ticks` of price on `units` of size, exact in integers. */
-function moneyFor(ticks: number, units: number, steps: Increments): number {
-  const price = step(steps.price)
-  const size = step(steps.size)
-  const product = BigInt(ticks) * BigInt(units) * price.digits * size.digits
-  const shift = 6 - price.places - size.places
-  return Number(shift >= 0 ? product * 10n ** BigInt(shift) : product / 10n ** BigInt(-shift))
-}
-
 /**
  * The lines the shown Market gets, painted bottom-most first: liquidation, Stop-loss,
  * Take-profit and entry for its Position, then its resting limit Orders. A Take-profit or
- * Stop-loss says what the Position would make there, against its entry.
+ * Stop-loss says what the Position would make closed there, after both fees.
  */
 export function chartLines(
   account: AccountView | null,
@@ -53,11 +35,8 @@ export function chartLines(
   const position = account.positions.find((p) => p.market === market)
   if (position) {
     const { side, entry } = position
-    const made = (price: number) =>
-      formatMoney(
-        moneyFor(side === 'long' ? price - entry : entry - price, position.size, steps),
-        true,
-      )
+    // The worker works out each exit's P&L after both fees, as the History would show the close.
+    const made = (pnl: number | null) => (pnl === null ? '' : ` ${formatMoney(pnl, true)}`)
     if (position.liquidation !== null) {
       lines.push({
         kind: 'liquidation',
@@ -68,11 +47,21 @@ export function chartLines(
     }
     if (position.stopLoss !== null) {
       const price = position.stopLoss
-      lines.push({ kind: 'stop-loss', price, label: `Stop-loss ${made(price)}`, tag: 'SL' })
+      lines.push({
+        kind: 'stop-loss',
+        price,
+        label: `Stop-loss${made(position.atStopLoss)}`,
+        tag: 'SL',
+      })
     }
     if (position.takeProfit !== null) {
       const price = position.takeProfit
-      lines.push({ kind: 'take-profit', price, label: `Take-profit ${made(price)}`, tag: 'TP' })
+      lines.push({
+        kind: 'take-profit',
+        price,
+        label: `Take-profit${made(position.atTakeProfit)}`,
+        tag: 'TP',
+      })
     }
     const sideText = side === 'long' ? 'Long' : 'Short'
     lines.push({

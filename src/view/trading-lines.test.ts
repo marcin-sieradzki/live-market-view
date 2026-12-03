@@ -17,6 +17,8 @@ const long: PositionValue = {
   liquidation: 6_505_159,
   takeProfit: 9_747_800,
   stopLoss: 9_679_800,
+  atTakeProfit: 10_500_000,
+  atStopLoss: -10_510_000,
 }
 
 function account(positions: PositionValue[], orders: AccountView['orders'] = []): AccountView {
@@ -25,11 +27,11 @@ function account(positions: PositionValue[], orders: AccountView['orders'] = [])
 }
 
 describe('the Paper account’s lines on the chart (ADR 0017)', () => {
-  it('draws a Position’s entry, Take-profit, Stop-loss and liquidation, with what each would make', () => {
+  it('draws a Position’s entry, Take-profit, Stop-loss and liquidation, with what each would make after fees', () => {
     expect(chartLines(account([long]), 'BTC-USD', steps)).toEqual([
       { kind: 'liquidation', price: 6_505_159, label: 'Liquidation', tag: 'LIQ' },
-      { kind: 'stop-loss', price: 9_679_800, label: 'Stop-loss -$9.01', tag: 'SL' },
-      { kind: 'take-profit', price: 9_747_800, label: 'Take-profit +$12.00', tag: 'TP' },
+      { kind: 'stop-loss', price: 9_679_800, label: 'Stop-loss -$10.51', tag: 'SL' },
+      { kind: 'take-profit', price: 9_747_800, label: 'Take-profit +$10.50', tag: 'TP' },
       { kind: 'entry', price: 9_708_950, label: 'Long 0.03090 BTC · 3x', tag: 'ENTRY' },
     ])
   })
@@ -41,10 +43,12 @@ describe('the Paper account’s lines on the chart (ADR 0017)', () => {
       leverage: 1,
       takeProfit: 9_679_800,
       stopLoss: null,
+      atTakeProfit: 7_510_000,
+      atStopLoss: null,
       liquidation: null,
     }
     expect(chartLines(account([short]), 'BTC-USD', steps)).toEqual([
-      { kind: 'take-profit', price: 9_679_800, label: 'Take-profit +$9.01', tag: 'TP' },
+      { kind: 'take-profit', price: 9_679_800, label: 'Take-profit +$7.51', tag: 'TP' },
       { kind: 'entry', price: 9_708_950, label: 'Short 0.03090 BTC · 1x', tag: 'ENTRY' },
     ])
   })
