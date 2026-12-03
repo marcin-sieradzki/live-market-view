@@ -95,7 +95,7 @@ export function SidePanel() {
             <TabsTab
               key={id}
               value={id}
-              className="side-tab h-9 flex-1 border-0 bg-transparent text-[14px] font-medium text-mut shadow-[inset_0_-1px_0_var(--hair)] outline-offset-[-2px] hover:text-fg data-[selected]:text-fg"
+              className="side-tab h-9 flex-1 border-0 bg-transparent text-[14px] font-medium text-mut shadow-[inset_0_-1px_0_var(--hair)] hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 data-[selected]:text-fg"
             >
               {LABELS[id]}
             </TabsTab>

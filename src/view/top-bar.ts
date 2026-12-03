@@ -1,8 +1,10 @@
-import type { Increments, MarketId, SessionStats } from '../session/protocol.ts'
+import type { ConnectionState, Increments, MarketId, SessionStats } from '../session/protocol.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 
 /** The pill tints on each new trade price and fades over this long (design D's motion). */
 const TINT_MS = 600
+/** A new tint starts at most three times a second (WCAG 2.3.1, design D). */
+const TINT_GAP_MS = 1000 / 3
 
 type Field = 'last' | 'change' | 'high' | 'low' | 'volume' | 'bid' | 'ask'
 const FIELDS: Field[] = ['last', 'change', 'high', 'low', 'volume', 'bid', 'ask']
@@ -81,7 +83,7 @@ export function paintTopBar(
 
   if (lastPrice !== null && lastPrice !== tintedFor.price) {
     const sameMarket = tintedFor.market === market && !Number.isNaN(tintedFor.price)
-    if (sameMarket && !reducedMotion.matches) {
+    if (sameMarket && !reducedMotion.matches && now - tintAt >= TINT_GAP_MS) {
       tintAt = now
       if (pill) pill.dataset.tick = lastPrice > tintedFor.price ? 'up' : 'down'
     }
@@ -99,4 +101,33 @@ export function paintTopBar(
 /** True while the pill's tint is still fading, so the loop keeps painting the top bar. */
 export function topBarFading(now: number): boolean {
   return now - tintAt < TINT_MS
+}
+
+/**
+ * The one-line summary the P key reads (ADR 0014): last price, change since the Session began,
+ * best bid and ask, and Connection state, in words a screen reader speaks well.
+ */
+export function describeMarket(
+  market: MarketId,
+  increments: Increments | null,
+  lastPrice: number | null,
+  stats: SessionStats,
+  best: { bid: number | null; ask: number | null },
+  connection: ConnectionState,
+): string {
+  const price = (ticks: number | null) =>
+    ticks !== null && increments ? formatUnits(ticks, increments.price) : 'none yet'
+  const parts = [`${market} ${price(lastPrice)}`]
+  if (lastPrice !== null && stats.open !== null && stats.open !== 0) {
+    const percent = (((lastPrice - stats.open) / stats.open) * 100).toFixed(2)
+    const change = Number(percent)
+    parts.push(
+      change === 0
+        ? 'unchanged this Session'
+        : `${change > 0 ? 'up' : 'down'} ${percent.replace('-', '')}% this Session`,
+    )
+  }
+  parts.push(`best bid ${price(best.bid)}`, `best ask ${price(best.ask)}`)
+  parts.push(`Connection ${connection}.`)
+  return parts.join(', ')
 }

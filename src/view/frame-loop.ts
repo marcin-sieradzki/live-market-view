@@ -9,13 +9,13 @@ import {
   type SessionStats,
   type ToWorker,
 } from '../session/protocol.ts'
-import { applyBookChange, bestPrices, paintBook } from './book-table.ts'
+import { applyBookChange, bestPrices, bookFading, paintBook } from './book-table.ts'
 import { applyDepth, paintDepth } from './depth-chart.ts'
 import { createChart } from './chart.ts'
 import { createFrameMetrics, recordFrame, watchLongFrames } from './metrics.ts'
 import { readPalette, type Palette } from './palette.ts'
 import { paintStatusBar, readStatusPalette, showCandlesDrawn } from './status-bar.ts'
-import { paintTopBar, topBarFading } from './top-bar.ts'
+import { describeMarket, paintTopBar, topBarFading } from './top-bar.ts'
 import { applyTrades, paintTrades } from './trades-table.ts'
 import { useUi } from './ui-store.ts'
 
@@ -31,10 +31,36 @@ let domChanged = true
 let connectionLabel: HTMLElement | null = null
 let shownConnection = ''
 
+let announcer: HTMLElement | null = null
+
 export function attachConnectionLabel(element: HTMLElement | null): void {
   connectionLabel = element
   shownConnection = ''
   domChanged = true
+}
+
+/**
+ * The one visually hidden, polite live region (ADR 0014): Connection state changes and Gaps on
+ * their own, and the P key's summary on demand. Prices, the Book and Trades never go through it.
+ */
+export function attachAnnouncer(element: HTMLElement | null): void {
+  announcer = element
+}
+
+function announce(lines: string[]): void {
+  if (!announcer || lines.length === 0) return
+  let text = lines.join(' ')
+  // The same words again (P pressed twice) would not be read; a trailing space makes them new.
+  if (announcer.textContent === text) text += '\u00a0'
+  announcer.textContent = text
+}
+
+/** True when a key press belongs to a text field rather than to the app's shortcuts. */
+function typing(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || target.matches('input:not([type=range]), textarea, select'))
+  )
 }
 
 /**
@@ -98,6 +124,17 @@ export function startFrameLoop(feed: FeedChoice) {
   }
   worker.postMessage({ type: 'start', feed } satisfies ToWorker)
 
+  // P reads the selected Market's one-line summary (ADR 0014).
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key !== 'p' && event.key !== 'P') return
+    if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return
+    if (typing(event.target)) return
+    const market = useUi.getState().market
+    const { increments, lastPrice, stats } = markets[market]
+    announce([describeMarket(market, increments, lastPrice, stats, bestPrices(market), connection)])
+  }
+  document.addEventListener('keydown', onKey)
+
   const frame = (time: number) => {
     const t0 = performance.now()
     raf = requestAnimationFrame(frame)
@@ -111,7 +148,8 @@ export function startFrameLoop(feed: FeedChoice) {
       paintedTheme = theme
       dirty = true
     }
-    if (market !== paintedMarket || panel !== paintedPanel) {
+    const panelOpened = panel !== paintedPanel
+    if (market !== paintedMarket || panelOpened) {
       paintedMarket = market
       paintedPanel = panel
       dirty = true
@@ -134,10 +172,12 @@ export function startFrameLoop(feed: FeedChoice) {
       const best = bestPrices(market)
       paintTopBar(market, painted.increments, painted.lastPrice, painted.stats, best, now)
     }
+    // A size cell fading out of a flash needs the Book painted every Frame until it is done.
+    if (panel === 'book' && (dirty || domChanged || bookFading()))
+      paintBook(market, painted.increments, painted.lastPrice, now, !panelOpened)
     if (dirty || domChanged) {
       // Only the open tab is painted; the others catch up when opened.
-      if (panel === 'book') paintBook(market, painted.increments, painted.lastPrice)
-      else if (panel === 'trades') paintTrades(market, painted.increments)
+      if (panel === 'trades') paintTrades(market, painted.increments)
       if (connectionLabel && connection !== shownConnection) {
         connectionLabel.textContent = connection
         connectionLabel.dataset.state = connection
@@ -163,6 +203,7 @@ export function startFrameLoop(feed: FeedChoice) {
     metrics,
     stop() {
       cancelAnimationFrame(raf)
+      document.removeEventListener('keydown', onKey)
       worker.terminate()
     },
   }

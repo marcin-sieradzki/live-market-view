@@ -244,8 +244,8 @@ export function paintBase(
 
 /**
  * The top canvas, every Frame (ADR 0012): the forming Candle, glowing while live, and the live
- * price line with its glow, pulsing dot and price label. `pulse` runs 0 to 1, or stays 0 under
- * reduced motion.
+ * price line with its glow, pulsing dot and price label. `pulse` runs 0 to 1; null under reduced
+ * motion, which turns the glows and the pulse off (design D).
  */
 export function paintTop(
   ctx: CanvasRenderingContext2D,
@@ -254,8 +254,9 @@ export function paintTop(
   increment: string,
   palette: Palette,
   live: boolean,
-  pulse: number,
+  pulse: number | null,
 ): void {
+  const glow = live && pulse !== null
   const up = forming.close >= forming.open
   const colour = up ? palette.up : palette.down
   const bw = bodyWidth(l)
@@ -264,7 +265,7 @@ export function paintTop(
   ctx.rect(0, 0, l.plotW, l.plotH)
   ctx.clip()
   ctx.fillStyle = colour
-  if (live) {
+  if (glow) {
     ctx.shadowColor = colour
     ctx.shadowBlur = 14
   }
@@ -287,8 +288,10 @@ export function paintTop(
     gradient.addColorStop(1, palette.live[2])
     ctx.strokeStyle = gradient
     ctx.lineWidth = 1.5
-    ctx.shadowColor = palette.live[1]
-    ctx.shadowBlur = 8
+    if (glow) {
+      ctx.shadowColor = palette.live[1]
+      ctx.shadowBlur = 8
+    }
   } else {
     ctx.strokeStyle = palette.mut
     ctx.lineWidth = 1
@@ -302,7 +305,7 @@ export function paintTop(
   ctx.shadowBlur = 0
   if (live) {
     const dx = Math.min(l.plotW - 8, Math.round(x(l, forming.start)) + Math.max(6, l.slot * 0.6))
-    if (pulse > 0) {
+    if (pulse !== null && pulse > 0) {
       ctx.globalAlpha = (1 - pulse) * 0.45
       ctx.fillStyle = palette.live[2]
       ctx.beginPath()

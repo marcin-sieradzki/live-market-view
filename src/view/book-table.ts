@@ -23,7 +23,19 @@ interface RowCells {
   shownSize: number
   shownTotal: number
   shownDepth: string
+  /** When the size cell last started to flash, and the `--flash` value last written. */
+  flashAt: number
+  shownFlash: string
 }
+
+/** A size cell flashes when its Level's size changes by more than this share (design D's motion). */
+const FLASH_JUMP = 0.5
+/** The flash fades out over this long. */
+const FLASH_MS = 450
+/** A cell starts a flash at most three times a second (WCAG 2.3.1). */
+const FLASH_GAP_MS = 1000 / 3
+
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
 const rows = {} as Record<MarketId, Rows>
 for (const market of MARKETS) {
@@ -40,6 +52,8 @@ let spreadLabel: HTMLElement | null = null
 let shownKey = ''
 let shownLast = ''
 let shownSpread = ''
+/** Some size cell is still fading out of a flash, so the loop keeps painting the Book. */
+let fading = false
 const previousLast = {} as Record<MarketId, number | null>
 const direction = {} as Record<MarketId, 'up' | 'down'>
 for (const market of MARKETS) {
@@ -54,12 +68,14 @@ function collect(table: HTMLTableElement, side: 'bids' | 'asks'): RowCells[] {
     out[Number(row.dataset.row)] = {
       row,
       price: price!,
-      size: size!,
+      size: size!.querySelector<HTMLElement>('[data-part="size"]') ?? size!,
       total: total!,
       shownPrice: NaN,
       shownSize: NaN,
       shownTotal: NaN,
       shownDepth: '',
+      flashAt: -Infinity,
+      shownFlash: '',
     }
   }
   return out
@@ -94,7 +110,33 @@ function sideTotal(side: Float64Array): number {
   return total
 }
 
-function paintSide(side: Float64Array, sideCells: RowCells[], most: number, inc: Increments) {
+/** Starts a flash when the Level a row shows changed size by more than half. */
+function maybeFlash(c: RowCells, size: number, now: number): void {
+  if (!(c.shownSize > 0) || size <= 0) return
+  if (Math.abs(size - c.shownSize) <= c.shownSize * FLASH_JUMP) return
+  if (now - c.flashAt < FLASH_GAP_MS || reducedMotion.matches) return
+  c.flashAt = now
+}
+
+/** Writes the size cell's `--flash`, 1 fading to 0; true while it is still fading. */
+function paintFlash(c: RowCells, now: number): boolean {
+  const left = Math.max(0, 1 - (now - c.flashAt) / FLASH_MS)
+  const flash = left.toFixed(2)
+  if (flash !== c.shownFlash) {
+    c.size.style.setProperty('--flash', flash)
+    c.shownFlash = flash
+  }
+  return left > 0
+}
+
+function paintSide(
+  side: Float64Array,
+  sideCells: RowCells[],
+  most: number,
+  inc: Increments,
+  now: number,
+  flash: boolean,
+) {
   let total = 0
   for (let row = 0; row < BOOK_ROWS; row += 1) {
     const c = sideCells[row]
@@ -109,6 +151,10 @@ function paintSide(side: Float64Array, sideCells: RowCells[], most: number, inc:
     if (shownPrice !== c.shownPrice) {
       c.price.textContent = filled ? formatUnits(price, inc.price) : ''
       c.shownPrice = shownPrice
+      // Another Level moved into the row: its flash, if any, belonged to the one before.
+      c.flashAt = -Infinity
+    } else if (flash && size !== c.shownSize) {
+      maybeFlash(c, size, now)
     }
     if (size !== c.shownSize) {
       c.size.textContent = filled ? formatSize(size, inc.size) : ''
@@ -123,18 +169,23 @@ function paintSide(side: Float64Array, sideCells: RowCells[], most: number, inc:
       c.row.style.setProperty('--depth', depth)
       c.shownDepth = depth
     }
+    if (paintFlash(c, now)) fading = true
   }
 }
 
 /**
  * Writes one Market's Book into the table, touching only the cells whose value changed
- * (ADR 0002): text, and the `--depth` variable that sizes each row's depth bar. Totals and bars
- * are worked out here from the 16 rows a side, which is all the view keeps (ADR 0010).
+ * (ADR 0002): text, the `--depth` variable that sizes each row's depth bar, and the `--flash`
+ * variable of a size cell whose Level jumped by more than half. Totals and bars are worked out
+ * here from the 16 rows a side, which is all the view keeps (ADR 0010). `flash` is false on the
+ * first paint after the tab opens, so sizes that changed while it was closed do not all flash.
  */
 export function paintBook(
   market: MarketId,
   increments: Increments | null,
   lastPrice: number | null,
+  now: number,
+  flash: boolean,
 ): void {
   if (!cells || !increments) return
   const key = `${market} ${increments.price} ${increments.size}`
@@ -142,14 +193,16 @@ export function paintBook(
     for (const c of [...cells.bids, ...cells.asks]) {
       c.shownPrice = c.shownSize = c.shownTotal = NaN
       c.shownDepth = ''
+      c.flashAt = -Infinity
     }
     shownKey = key
   }
+  fading = false
   const { bids, asks } = rows[market]
   // Depth bars share one scale: the deeper side's cumulative size over its 16 rows.
   const most = Math.max(sideTotal(bids), sideTotal(asks))
-  paintSide(bids, cells.bids, most, increments)
-  paintSide(asks, cells.asks, most, increments)
+  paintSide(bids, cells.bids, most, increments, now, flash)
+  paintSide(asks, cells.asks, most, increments, now, flash)
 
   const bestBid = bids[1]! > 0 ? bids[0]! : null
   const bestAsk = asks[1]! > 0 ? asks[0]! : null
@@ -171,6 +224,11 @@ export function paintBook(
     lastLabel.dataset.direction = direction[market]
     shownLast = shown
   }
+}
+
+/** True while a size cell is still fading out of a flash. */
+export function bookFading(): boolean {
+  return fading
 }
 
 /** The best bid and best ask of one Market's rows, in ticks; null for an empty side. */

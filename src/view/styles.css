@@ -20,6 +20,8 @@
   --upbar: rgba(76, 195, 138, 0.16);
   --downbar: rgba(242, 139, 130, 0.16);
   --acc: #7db4ff;
+  /* The last-price pill's tint at its peak: the most that keeps the change text at 4.5:1. */
+  --tint-peak: 16%;
 }
 
 :root[data-theme='light'] {
@@ -36,6 +38,11 @@
   --upbar: rgba(21, 115, 76, 0.12);
   --downbar: rgba(184, 58, 49, 0.1);
   --acc: #1f5fc4;
+  --tint-peak: 6%;
+  /* The live accent, darkened for a white panel so its line, dot and tab underline reach 3:1. */
+  --live-1: #2f6fdc;
+  --live-2: #7c5ce6;
+  --live-3: #c93d8a;
 }
 
 :root {
@@ -55,8 +62,8 @@
   --ui-primary: var(--fg);
   --ui-primary-foreground: var(--panel);
   --ui-destructive: var(--down);
-  --ui-ring: var(--live-1);
-  --ui-ring-border: var(--live-1);
+  --ui-ring: var(--acc);
+  --ui-ring-border: var(--acc);
   --ui-overlay: rgb(0 0 0 / 0.5);
   --ui-shadow: none;
   --ui-radius: 10px;
@@ -98,10 +105,12 @@ body {
    row (ADR 0002). */
 .book-asks {
   --bar: var(--downbar);
+  --side: var(--down);
 }
 
 .book-bids {
   --bar: var(--upbar);
+  --side: var(--up);
 }
 
 .book-row {
@@ -114,11 +123,28 @@ body {
   );
 }
 
+/* A size cell whose Level jumped by more than half flashes in its side's colour; the frame loop
+   writes only --flash, 1 fading to 0 over 0.45 s, and never more than three times a second. */
+.book-size {
+  margin-inline-end: -5px;
+  border-radius: 5px;
+  padding: 2px 5px;
+  background-color: color-mix(in srgb, var(--side) calc(var(--flash, 0) * 40%), transparent);
+}
+
+.book-size:empty {
+  padding: 0;
+}
+
 /* The last-price pill tints in the direction of each new trade price; the frame loop writes only
    --tint, 1 fading to 0, and data-tick. */
 .price-pill {
   --tick: var(--up);
-  background-color: color-mix(in srgb, var(--tick) calc(var(--tint, 0) * 20%), var(--raise));
+  background-color: color-mix(
+    in srgb,
+    var(--tick) calc(var(--tint, 0) * var(--tint-peak)),
+    var(--raise)
+  );
 }
 
 .price-pill[data-tick='down'] {
@@ -129,4 +155,17 @@ body {
 .side-tab[data-selected] {
   background: linear-gradient(90deg, var(--live-1), var(--live-2) 55%, var(--live-3)) bottom / 100%
     2px no-repeat;
+}
+
+/* Design D's motion is all off under reduced motion: the frame loop stops writing the flash and
+   the tint, and nothing here (or in ui-sdk) animates. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
 }

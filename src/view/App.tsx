@@ -1,3 +1,4 @@
+import { attachAnnouncer } from './frame-loop.ts'
 import { ChartPanel } from './ChartPanel.tsx'
 import { SidePanel } from './SidePanel.tsx'
 import { StatusBar } from './StatusBar.tsx'
@@ -12,6 +13,8 @@ export function App() {
         <SidePanel />
       </main>
       <StatusBar />
+      {/* The only live region: Connection state changes, Gaps and the P key's summary (ADR 0014). */}
+      <div ref={attachAnnouncer} role="status" aria-live="polite" className="sr-only" />
     </div>
   )
 }
