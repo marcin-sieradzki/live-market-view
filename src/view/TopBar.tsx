@@ -4,7 +4,9 @@ import {
   SegmentedControlItem,
 } from '@ui-sdk/react/segmented-control'
 import { MARKETS, type MarketId } from '../session/protocol.ts'
-import { attachConnectionLabel, attachPriceLabel } from './frame-loop.ts'
+import { cn } from './cn.ts'
+import { attachConnectionLabel } from './frame-loop.ts'
+import { attachTopBarStats } from './top-bar.ts'
 import { ThemeToggle } from './ThemeToggle.tsx'
 import { useUi } from './ui-store.ts'
 
@@ -12,6 +14,24 @@ function isMarket(value: string | null): value is MarketId {
   return MARKETS.includes(value as MarketId)
 }
 
+function Stat({ label, field, className }: { label: string; field: string; className?: string }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <dt className="font-number text-[10px] tracking-[0.12em] text-mut uppercase">{label}</dt>
+      <dd
+        data-stat={field}
+        className={cn('font-number m-0 min-w-[9ch] text-[12px] text-fg tabular-nums', className)}
+      >
+        —
+      </dd>
+    </div>
+  )
+}
+
+/**
+ * Market switch, Session stats, Connection state and theme. React renders it when the Market
+ * changes; the frame loop writes every live value (ADR 0002).
+ */
 export function TopBar() {
   const market = useUi((s) => s.market)
   const setMarket = useUi((s) => s.setMarket)
@@ -36,14 +56,33 @@ export function TopBar() {
           </SegmentedControlItem>
         ))}
       </SegmentedControl>
-      <div className="flex items-baseline gap-2 rounded-[8px] bg-raise px-3 py-1">
-        <span className="sr-only">Last price</span>
-        <span
-          ref={attachPriceLabel}
-          className="font-figure text-[22px] leading-7 font-semibold tabular-nums text-fg"
+      <div ref={attachTopBarStats} className="contents">
+        <div
+          data-stat="pill"
+          data-direction="flat"
+          data-tick="up"
+          className="price-pill group flex items-baseline gap-2.5 rounded-[10px] px-2.5 py-1"
         >
-          —
-        </span>
+          <span className="sr-only">Last price</span>
+          <span
+            data-stat="last"
+            className="font-figure text-[22px] leading-7 font-semibold tabular-nums text-fg"
+          >
+            —
+          </span>
+          <span className="sr-only">Change since the Session began</span>
+          <span
+            data-stat="change"
+            className="font-number min-w-[7ch] text-[12px] text-mut tabular-nums group-data-[direction=down]:text-down group-data-[direction=up]:text-up"
+          />
+        </div>
+        <dl className="m-0 flex flex-wrap gap-x-6 gap-y-1.5">
+          <Stat label="Session high" field="high" />
+          <Stat label="Session low" field="low" />
+          <Stat label="Volume" field="volume" />
+          <Stat label="Best bid" field="bid" className="text-up" />
+          <Stat label="Best ask" field="ask" className="text-down" />
+        </dl>
       </div>
       <div className="flex flex-col">
         <span className="font-number text-[10px] tracking-[0.12em] text-mut uppercase">
@@ -52,7 +91,7 @@ export function TopBar() {
         <span
           ref={attachConnectionLabel}
           data-state="offline"
-          className="font-number text-[13px] text-fg data-[state=live]:text-up data-[state=offline]:text-down data-[state=stale]:text-down"
+          className="font-number text-[13px] text-fg data-[state=connecting]:text-mut data-[state=live]:text-up data-[state=offline]:text-down data-[state=stale]:text-down"
         >
           offline
         </span>

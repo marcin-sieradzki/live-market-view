@@ -2,16 +2,26 @@ import {
   MARKETS,
   type ConnectionState,
   type FeedChoice,
+  type FixtureFaults,
   type FrameUpdate,
   type FromWorker,
   type Increments,
   type MarketId,
   type SessionClock,
+  type SessionStats,
   type ToWorker,
+  type WorkerCrash,
 } from '../session/protocol.ts'
-import { applyBookChange, paintBook, resetBookRows } from './book-table.ts'
+import {
+  applyBookChange,
+  bestPrices,
+  clearBookRows,
+  paintBook,
+  paintBookStale,
+  resetBookRows,
+} from './book-table.ts'
+import { applyDepth, paintDepth } from './depth-chart.ts'
 import { createChart } from './chart.ts'
-import { formatUnits } from './format.ts'
 import { createFrameMetrics, recordFrame, watchLongFrames } from './metrics.ts'
 import { readPalette, type Palette } from './palette.ts'
 import { replayClock } from './replay-clock.ts'
@@ -23,20 +33,29 @@ import {
   showMode,
   showRecordingLength,
 } from './status-bar.ts'
+import { paintTopBar, topBarFading } from './top-bar.ts'
+import { applyTrades, clearTrades, paintTrades, resetTrades } from './trades-table.ts'
 import { useUi } from './ui-store.ts'
 
 interface Painted {
   increments: Increments | null
   lastPrice: number | null
+  stats: SessionStats
+  /** The Book may be wrong until rebuilt (ADR 0007). */
+  stale: boolean
 }
+
+/** A worker that answers no pull for this long is taken for dead and restarted. */
+const WORKER_TIMEOUT_MS = 10_000
+/** Restarts closer together than this wait out the rest, so a worker failing at once can't spin. */
+const RESTART_SPACING_MS = 5000
 
 // The DOM the loop writes into, attached by the React shell through ref callbacks. The chart's
 // canvases are attached in chart.ts.
 let domChanged = true
 let connectionLabel: HTMLElement | null = null
-let priceLabel: HTMLElement | null = null
 let shownConnection = ''
-let shownPrice = ''
+let announcer: HTMLElement | null = null
 
 export function attachConnectionLabel(element: HTMLElement | null): void {
   connectionLabel = element
@@ -44,10 +63,13 @@ export function attachConnectionLabel(element: HTMLElement | null): void {
   domChanged = true
 }
 
-export function attachPriceLabel(element: HTMLElement | null): void {
-  priceLabel = element
-  shownPrice = ''
-  domChanged = true
+/** The one visually hidden live region: Connection state changes and Gaps only (ADR 0014). */
+export function attachAnnouncer(element: HTMLElement | null): void {
+  announcer = element
+}
+
+function announce(lines: string[]): void {
+  if (announcer && lines.length > 0) announcer.textContent = lines.join(' ')
 }
 
 /**
@@ -55,15 +77,25 @@ export function attachPriceLabel(element: HTMLElement | null): void {
  * straight into the DOM, and asks the worker for the next Frame update after each Frame (ADR 0010).
  * It never touches React state or class names (ADR 0015).
  */
-export function startFrameLoop(feed: FeedChoice) {
-  const worker = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' })
+export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
   const markets = {} as Record<MarketId, Painted>
-  for (const market of MARKETS) {
-    markets[market] = { increments: null, lastPrice: null }
+  const forget = () => {
+    for (const market of MARKETS) {
+      markets[market] = {
+        increments: null,
+        lastPrice: null,
+        stats: { open: null, high: null, low: null, volume: 0 },
+        stale: false,
+      }
+    }
   }
+  forget()
   const chart = createChart()
   let connection: ConnectionState = 'offline'
+  /** Markets whose Book a restarted worker has not yet sent; their first rows are rebuilt ones. */
+  const awaitingRebuild = new Set<MarketId>()
   let pulling = false
+  let pulledAt = 0
   let dirty = true
 
   let palette: Palette | null = null
@@ -76,6 +108,7 @@ export function startFrameLoop(feed: FeedChoice) {
   let scriptMs = 0
   let paintedTheme: string | null = null
   let paintedMarket: MarketId | null = null
+  let paintedPanel = ''
 
   let clock: SessionClock | null = null
 
@@ -99,26 +132,44 @@ export function startFrameLoop(feed: FeedChoice) {
   }
 
   const apply = (update: FrameUpdate) => {
+    // A reset starts the view again from a new state (Replay, a seek, Back to live): what it
+    // carries was not news, so nothing is announced.
     if (update.reset) {
-      chart.reset()
-      resetBookRows()
-      for (const market of MARKETS) markets[market] = { increments: null, lastPrice: null }
+      forget()
+      clearBookRows()
+      clearTrades()
+      chart.clear()
     }
     if (update.clock) showClock(update.clock, update.reset === true)
-    if (update.connection) connection = update.connection
+    const said: string[] = []
+    if (update.gaps && !update.reset) {
+      said.push('Gap in the feed: the order book is stale until it is rebuilt.')
+    }
+    if (update.connection && update.connection !== connection) {
+      connection = update.connection
+      if (!update.reset) said.push(`Connection ${connection}.`)
+    }
+    announce(said)
     for (const market of MARKETS) {
       const change = update.markets[market]
       if (!change) continue
       const painted = markets[market]
+      if (change.stale !== undefined) painted.stale = change.stale
+      // The new worker may have rebuilt the Book before the first pull: rows mean a snapshot.
+      else if (change.book && awaitingRebuild.has(market)) painted.stale = false
+      if (change.book) awaitingRebuild.delete(market)
       if (change.increments) painted.increments = change.increments
       if (change.lastPrice !== undefined) painted.lastPrice = change.lastPrice
+      if (change.stats) painted.stats = change.stats
       chart.apply(market, change)
       if (change.book) applyBookChange(market, change.book)
+      if (change.trades) applyTrades(market, change.trades)
+      if (change.depth) applyDepth(market, change.depth)
     }
     dirty = true
   }
 
-  worker.onmessage = (message: MessageEvent<FromWorker>) => {
+  const receive = (message: MessageEvent<FromWorker>) => {
     const t0 = performance.now()
     pulling = false
     const update = message.data.update
@@ -128,8 +179,58 @@ export function startFrameLoop(feed: FeedChoice) {
     }
     applyMs += performance.now() - t0
   }
-  worker.postMessage({ type: 'start', feed } satisfies ToWorker)
-  connectReplay((command) => worker.postMessage({ type: 'replay', command } satisfies ToWorker))
+
+  let worker: Worker
+  const spawn = (restarted: boolean) => {
+    worker = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' })
+    worker.onmessage = receive
+    worker.onerror = (event) => {
+      event.preventDefault()
+      restart()
+    }
+    // A restarted worker starts the fixture again without its faults, so it can recover.
+    const start: ToWorker = { type: 'start', feed, restarted, faults: restarted ? {} : faults }
+    worker.postMessage(start)
+    pulling = false
+    connectReplay((command) => worker.postMessage({ type: 'replay', command } satisfies ToWorker))
+  }
+
+  // The main thread watches the worker and restarts it when it dies (ADR 0007). The Recording
+  // lives in the worker and starts again with it; the Books show Stale until rebuilt.
+  let restartedAt = -Infinity
+  let restartTimer: ReturnType<typeof setTimeout> | undefined
+  const restart = () => {
+    if (restartTimer !== undefined) return
+    worker.onerror = null
+    worker.onmessage = null
+    worker.terminate()
+    pulling = true
+    pulledAt = Infinity
+    for (const market of MARKETS) {
+      markets[market].stale = true
+      awaitingRebuild.add(market)
+    }
+    resetBookRows()
+    resetTrades()
+    chart.reset()
+    // The Recording died with the worker (ADR 0007): Replay starts again from the restart.
+    clock = null
+    document.documentElement.dataset.source = 'live'
+    showMode('live', useUi.getState().speed)
+    if (useUi.getState().replaying) useUi.getState().setReplay({ replaying: false, playing: true })
+    if (connection !== 'reconnecting') {
+      connection = 'reconnecting'
+      announce([`Connection ${connection}.`])
+    }
+    dirty = true
+    const wait = Math.max(0, restartedAt + RESTART_SPACING_MS - performance.now())
+    restartTimer = setTimeout(() => {
+      restartTimer = undefined
+      restartedAt = performance.now()
+      spawn(true)
+    }, wait)
+  }
+  spawn(false)
 
   const frame = (time: number) => {
     const t0 = performance.now()
@@ -137,35 +238,41 @@ export function startFrameLoop(feed: FeedChoice) {
     // This Frame's messages; the script time is the previous Frame's, measured at its end.
     recordFrame(metrics, time, scriptMs, messages)
     messages = 0
-    const { market, interval, theme } = useUi.getState()
+    const { market, interval, theme, panel } = useUi.getState()
     if (theme !== paintedTheme) {
       palette = readPalette(document.documentElement)
       statusPalette = readStatusPalette(document.documentElement)
       paintedTheme = theme
       dirty = true
     }
-    if (market !== paintedMarket) {
+    if (market !== paintedMarket || panel !== paintedPanel) {
       paintedMarket = market
+      paintedPanel = panel
       dirty = true
     }
     const painted = markets[market]
     // The chart decides itself whether its base canvas needs a redraw (ADR 0012).
     if (palette) {
-      const increment = painted.increments?.price ?? null
-      const live = connection === 'live' && clock?.source !== 'replay'
-      chart.paint(market, interval, increment, palette, live, performance.now())
+      chart.paint(
+        market,
+        interval,
+        painted.increments,
+        palette,
+        connection === 'live' && clock?.source !== 'replay',
+        performance.now(),
+      )
       showCandlesDrawn(chart.visible(), chart.total(market, interval))
     }
+    const now = performance.now()
+    if (dirty || domChanged || topBarFading(now)) {
+      const best = bestPrices(market)
+      paintTopBar(market, painted.increments, painted.lastPrice, painted.stats, best, now)
+    }
     if (dirty || domChanged) {
-      const price =
-        painted.lastPrice !== null && painted.increments
-          ? formatUnits(painted.lastPrice, painted.increments.price)
-          : '—'
-      if (priceLabel && price !== shownPrice) {
-        priceLabel.textContent = price
-        shownPrice = price
-      }
-      paintBook(market, painted.increments, painted.lastPrice)
+      paintBookStale(painted.stale)
+      // Only the open tab is painted; the others catch up when opened.
+      if (panel === 'book') paintBook(market, painted.increments, painted.lastPrice)
+      else if (panel === 'trades') paintTrades(market, painted.increments)
       if (connectionLabel && connection !== shownConnection) {
         connectionLabel.textContent = connection
         connectionLabel.dataset.state = connection
@@ -174,11 +281,16 @@ export function startFrameLoop(feed: FeedChoice) {
       dirty = false
       domChanged = false
     }
+    // The depth chart repaints itself only when its data, size, theme or Market changed.
+    if (panel === 'depth' && palette) paintDepth(market, painted.increments, palette)
     paintStatusBar(metrics, time, statusPalette)
     if (!pulling) {
       flushSeek()
       pulling = true
-      worker.postMessage({ type: 'pull' } satisfies ToWorker)
+      pulledAt = t0
+      worker.postMessage({ type: 'pull', wanted: { market, panel } } satisfies ToWorker)
+    } else if (t0 - pulledAt > WORKER_TIMEOUT_MS) {
+      restart()
     }
     scriptMs = performance.now() - t0 + applyMs
     applyMs = 0
@@ -188,8 +300,13 @@ export function startFrameLoop(feed: FeedChoice) {
   return {
     /** What the status bar shows, for Stress mode to read. */
     metrics,
+    /** For Playwright, with the fixture Feed only: makes the worker fail as a crash would. */
+    crashWorker(how: WorkerCrash) {
+      worker.postMessage({ type: 'crash', how } satisfies ToWorker)
+    },
     stop() {
       cancelAnimationFrame(raf)
+      clearTimeout(restartTimer)
       worker.terminate()
     },
   }

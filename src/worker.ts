@@ -9,22 +9,29 @@ import { startFeed, type Connect } from './feed/feed.ts'
 import { connectFixture, fixtureExchange, realSchedule } from './feed/fixture.ts'
 import { FALLBACK_INCREMENTS, loadIncrements } from './feed/increments.ts'
 import { COINBASE_URL, connectSocket } from './feed/socket.ts'
-import type { FeedChoice, FromWorker, ToWorker } from './session/protocol.ts'
+import type { FromWorker, ToWorker } from './session/protocol.ts'
 import { createSession } from './session/session.ts'
 
 declare const self: DedicatedWorkerGlobalScope
 
 const session = createSession()
+let feed: ToWorker & { type: 'start' } = { type: 'start', feed: 'live' }
 
-async function start(feed: FeedChoice) {
+async function start(choice: ToWorker & { type: 'start' }) {
+  feed = choice
   let connect: Connect
   let exchange: typeof fetch = fetch
   let increments = FALLBACK_INCREMENTS
-  if (feed === 'fixture') {
+  if (choice.feed === 'fixture') {
     const [text, candles] = await Promise.all(
       [fixtureUrl, candlesFixtureUrl].map(async (url) => (await fetch(url)).text()),
     )
-    connect = connectFixture(text!, realSchedule)
+    connect = connectFixture(text!, {
+      schedule: realSchedule,
+      now: Date.now,
+      loop: true,
+      ...choice.faults,
+    })
     exchange = fixtureExchange(candles!)
   } else {
     increments = await loadIncrements(fetch)
@@ -39,7 +46,17 @@ async function start(feed: FeedChoice) {
         handlers.message(text)
       },
     })
-  startFeed({ connect: counted, increments, now: Date.now }, session.receive)
+  startFeed(
+    {
+      connect: counted,
+      increments,
+      now: Date.now,
+      schedule: realSchedule,
+      random: Math.random,
+      restarted: choice.restarted,
+    },
+    session.receive,
+  )
   // Both Markets at once, each paging back one request at a time, well inside the API's limits.
   for (const market of MARKETS) {
     void loadBackfill({
@@ -55,7 +72,15 @@ async function start(feed: FeedChoice) {
 
 self.onmessage = (message: MessageEvent<ToWorker>) => {
   const data = message.data
-  if (data.type === 'start') void start(data.feed)
+  if (data.type === 'start') void start(data)
   else if (data.type === 'replay') session.command(data.command)
-  else self.postMessage({ type: 'update', update: session.takeFrameUpdate() } satisfies FromWorker)
+  else if (data.type === 'pull') {
+    const update = session.takeFrameUpdate(data.wanted)
+    self.postMessage({ type: 'update', update } satisfies FromWorker)
+  } else if (feed.feed === 'fixture') {
+    if (data.how === 'throw') throw new Error('Worker crash requested by a test')
+    for (;;) {
+      // A hang: this worker never answers again, and the main thread restarts it.
+    }
+  }
 }

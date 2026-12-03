@@ -41,4 +41,31 @@ describe('market state', () => {
     applyEvent(state, { kind: 'connection', receivedAt: 0, state: 'live' })
     expect(state.connection).toBe('live')
   })
+
+  it('marks every Book Stale, counting Gaps, until each Market\u2019s own snapshot rebuilds it', () => {
+    const state = createMarketState()
+    const snapshot = (market: 'BTC-USD' | 'ETH-USD', whole = true): MarketEvent => ({
+      kind: 'book',
+      seq: 0,
+      receivedAt: 0,
+      market,
+      snapshot: whole,
+      bids: [100, 1],
+      asks: [101, 1],
+    })
+    applyEvent(state, snapshot('BTC-USD'))
+    expect(state.markets['BTC-USD'].book.stale).toBe(false)
+    applyEvent(state, { kind: 'stale', receivedAt: 0, reason: 'gap' })
+    applyEvent(state, { kind: 'stale', receivedAt: 0, reason: 'silence' })
+    expect(state.gaps).toBe(1)
+    expect(state.markets['BTC-USD'].book.stale).toBe(true)
+    expect(state.markets['ETH-USD'].book.stale).toBe(true)
+    // The Stale Book keeps its Levels to show, dimmed, until it is rebuilt.
+    expect(state.markets['BTC-USD'].book.bids.prices).toEqual([100])
+    applyEvent(state, snapshot('BTC-USD', false))
+    expect(state.markets['BTC-USD'].book.stale).toBe(true)
+    applyEvent(state, snapshot('BTC-USD'))
+    expect(state.markets['BTC-USD'].book.stale).toBe(false)
+    expect(state.markets['ETH-USD'].book.stale).toBe(true)
+  })
 })

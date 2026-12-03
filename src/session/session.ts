@@ -1,5 +1,10 @@
 import { applyEvent, createMarketState, type MarketEvent } from '../market/market-state.ts'
-import { createFrameUpdater, type FrameUpdate, type SessionClock } from './frame-update.ts'
+import {
+  createFrameUpdater,
+  type FrameUpdate,
+  type SessionClock,
+  type Wanted,
+} from './frame-update.ts'
 import {
   createRecording,
   playTo,
@@ -126,9 +131,10 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
           break
       }
     },
-    takeFrameUpdate(): FrameUpdate | null {
+    /** What changed since the last pull, for the tab and Market the view shows. */
+    takeFrameUpdate(wanted?: Wanted): FrameUpdate | null {
       advance()
-      let update = updater.take(replay ? replay.state : live, received)
+      let update = updater.take(replay ? replay.state : live, received, wanted)
       received.messages = 0
       received.events = 0
       const next = clock()

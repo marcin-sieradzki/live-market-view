@@ -7,6 +7,7 @@ import {
   type Interval,
   type MarketId,
   type MarketState,
+  type SessionStats,
 } from './market-state.ts'
 
 /** Levels a Snapshot keeps per side, nearest the Spread first: far more than the 60 shown (ADR 0005). */
@@ -23,8 +24,14 @@ interface MarketSnapshot {
   bids: SideSnapshot
   asks: SideSnapshot
   seq: number
+  stale: boolean
   lastPrice: number | null
   lastTradeTime: number
+  lastTradeId: number
+  previousPrice: number | null
+  previousDirection: 'up' | 'down'
+  stats: SessionStats
+  openTime: number
   /** The newest Candle of each Interval as built so far, so the Candle a Snapshot cuts through is whole. */
   newest: Record<Interval, Building | null>
 }
@@ -32,6 +39,7 @@ interface MarketSnapshot {
 /** A saved copy of the Book, and what else market state needs to start from that moment (ADR 0005). */
 export interface Snapshot {
   connection: ConnectionState
+  gaps: number
   markets: Record<MarketId, MarketSnapshot>
 }
 
@@ -60,32 +68,41 @@ export function takeSnapshot(state: MarketState, levels = SNAPSHOT_LEVELS): Snap
       bids: saveSide(data.book.bids, levels),
       asks: saveSide(data.book.asks, levels),
       seq: data.book.seq,
+      stale: data.book.stale,
       lastPrice: data.lastPrice,
       lastTradeTime: data.lastTradeTime,
+      lastTradeId: data.lastTradeId,
+      previousPrice: data.previousPrice,
+      previousDirection: data.previousDirection,
+      stats: { ...data.stats },
+      openTime: data.openTime,
       newest,
     }
   }
-  return { connection: state.connection, markets }
+  return { connection: state.connection, gaps: state.gaps, markets }
 }
 
 /**
- * Puts a Snapshot's Book and Connection state into `state`. Whatever else marks a Book Stale
- * (ticket #7) belongs here too, so a Gap recorded live shows when Replay seeks past it.
+ * Puts a Snapshot's Books, their Stale flags, the Gaps so far and the Connection state into
+ * `state`, so a Gap recorded live shows when Replay seeks past it (ADR 0007).
  */
 export function restoreBooks(state: MarketState, snapshot: Snapshot): void {
   state.connection = snapshot.connection
+  state.gaps = snapshot.gaps
   for (const market of MARKETS) {
     const { book } = state.markets[market]
     const saved = snapshot.markets[market]
     restoreSide(book.bids, saved.bids)
     restoreSide(book.asks, saved.asks)
     book.seq = saved.seq
+    book.stale = saved.stale
   }
 }
 
 /**
- * Starts `state`'s Candles and last price at a Snapshot: the Candles `history` holds before the
- * Snapshot's newest one are copied as they are, then that newest Candle as it stood.
+ * Starts `state`'s Trade-built values at a Snapshot: last price, Session stats, the trade ids
+ * taken, and the Candles. The Candles `history` holds before the Snapshot's newest one are copied
+ * as they are, then that newest Candle as it stood.
  */
 export function seedFromSnapshot(state: MarketState, snapshot: Snapshot, history: MarketState) {
   for (const market of MARKETS) {
@@ -93,6 +110,11 @@ export function seedFromSnapshot(state: MarketState, snapshot: Snapshot, history
     const saved = snapshot.markets[market]
     data.lastPrice = saved.lastPrice
     data.lastTradeTime = saved.lastTradeTime
+    data.lastTradeId = saved.lastTradeId
+    data.previousPrice = saved.previousPrice
+    data.previousDirection = saved.previousDirection
+    data.stats = { ...saved.stats }
+    data.openTime = saved.openTime
     for (const interval of INTERVALS) {
       const newest = saved.newest[interval]
       const series = data.candles[interval]

@@ -2,13 +2,39 @@ import {
   INTERVAL_MS,
   INTERVALS,
   MARKETS,
+  type Candle,
+  type Increments,
   type Interval,
   type MarketChange,
   type MarketId,
 } from '../session/protocol.ts'
-import { createCandleMirror, mergeCandles, type CandleMirror } from './candle-mirror.ts'
-import { fitsLayout, layoutChart, paintBase, paintTop, type ChartLayout } from './chart-painter.ts'
+import { createCandleMirror, firstFrom, mergeCandles, type CandleMirror } from './candle-mirror.ts'
+import {
+  candleTime,
+  fitsLayout,
+  layoutChart,
+  paintBase,
+  paintCrosshair,
+  paintTop,
+  plotSize,
+  priceY,
+  type ChartLayout,
+  type Crosshair,
+} from './chart-painter.ts'
+import {
+  candleAt,
+  createChartView,
+  panBy,
+  rangeOf,
+  reveal,
+  showAll,
+  zoomAt,
+  type ChartView,
+  type Extent,
+} from './chart-view.ts'
+import { formatUnits, formatUnitsTo } from './format.ts'
 import type { Palette } from './palette.ts'
+import { useUi } from './ui-store.ts'
 
 // The chart's two canvases (ADR 0012), attached by the React shell through ref callbacks.
 let base: HTMLCanvasElement | null = null
@@ -39,16 +65,219 @@ function observe(canvas: HTMLCanvasElement): void {
   }
 }
 
+// View state (pan, zoom, crosshair): changed by the person, read by the frame loop, never React
+// state. The Latest button's pressed state is the one part mirrored into the UI store.
+let view: ChartView = createChartView()
+let viewMirror: CandleMirror | null = null
+let pointer: { x: number; y: number } | null = null
+/** The Candle the keyboard's crosshair is on, by start time. */
+let keyStart: number | null = null
+let drag: { id: number; x: number; from: ChartView } | null = null
+/** What the last Frame showed, for turning pointer and key input into view changes. */
+let shown: { candles: readonly Candle[]; extent: Extent; plotW: number } | null = null
+
+function setView(next: ChartView): void {
+  if (next === view) return
+  view = next
+  if (useUi.getState().following !== next.follow) useUi.setState({ following: next.follow })
+}
+
+function zoomBy(factor: number, at: number): void {
+  if (shown) setView(zoomAt(view, shown.extent, shown.plotW, factor, at))
+}
+
+/** The crosshair's place across the plot, 0 to 1, or the right edge without one. */
+function crosshairAt(): number {
+  if (!shown) return 1
+  if (keyStart !== null) {
+    const range = rangeOf(view, shown.extent, shown.plotW)
+    const at =
+      (keyStart - range.start + shown.extent.interval / 2) / (range.slots * shown.extent.interval)
+    return Math.min(1, Math.max(0, at))
+  }
+  return 1
+}
+
+export const zoomIn = () => zoomBy(1 / 1.4, crosshairAt())
+export const zoomOut = () => zoomBy(1.4, crosshairAt())
+
+export function showAllCandles(): void {
+  if (shown) setView(showAll(shown.extent))
+}
+
+export function showLatest(): void {
+  keyStart = null
+  setView(createChartView())
+}
+
+function moveKeyCrosshair(by: number): void {
+  if (!shown) return
+  const { candles, extent, plotW } = shown
+  const from = keyStart === null ? candles.length - 1 : firstFrom(candles, keyStart)
+  const index = Math.min(candles.length - 1, Math.max(0, from + by))
+  keyStart = candles[index]!.start
+  setView(reveal(view, extent, plotW, keyStart))
+}
+
+const point = (canvas: HTMLCanvasElement, e: PointerEvent | WheelEvent) => {
+  const r = canvas.getBoundingClientRect()
+  return { x: e.clientX - r.left, y: e.clientY - r.top }
+}
+
+function listen(canvas: HTMLCanvasElement, signal: AbortSignal): void {
+  const options = { signal }
+  canvas.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (drag || e.button !== 0) return
+      canvas.setPointerCapture(e.pointerId)
+      drag = { id: e.pointerId, x: point(canvas, e).x, from: view }
+    },
+    options,
+  )
+  canvas.addEventListener(
+    'pointermove',
+    (e) => {
+      pointer = point(canvas, e)
+      keyStart = null
+      if (drag?.id === e.pointerId && shown) {
+        setView(panBy(drag.from, shown.extent, shown.plotW, pointer.x - drag.x))
+      }
+    },
+    options,
+  )
+  const end = (e: PointerEvent) => {
+    if (drag?.id === e.pointerId) drag = null
+  }
+  canvas.addEventListener('pointerup', end, options)
+  canvas.addEventListener('pointercancel', end, options)
+  canvas.addEventListener(
+    'pointerleave',
+    (e) => {
+      if (e.pointerType === 'mouse' || !drag) pointer = null
+    },
+    options,
+  )
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      if (!shown) return
+      e.preventDefault()
+      const at = Math.min(1, Math.max(0, point(canvas, e).x / shown.plotW))
+      const delta = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 16 : e.deltaY
+      zoomBy(Math.exp(delta * 0.0015), at)
+    },
+    { signal, passive: false },
+  )
+  canvas.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return
+      switch (e.key) {
+        case 'ArrowLeft':
+        case 'ArrowRight':
+          moveKeyCrosshair((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 10 : 1))
+          pointer = null
+          break
+        case '+':
+        case '=':
+          zoomIn()
+          break
+        case '-':
+        case '_':
+          zoomOut()
+          break
+        case 'End':
+          showLatest()
+          break
+        case 'Escape':
+          keyStart = null
+          pointer = null
+          break
+        default:
+          return
+      }
+      e.preventDefault()
+    },
+    options,
+  )
+}
+
+let listening: AbortController | null = null
+
 export function attachBaseCanvas(element: HTMLCanvasElement | null): void {
   if (base) resize.unobserve(base)
+  listening?.abort()
+  listening = null
   base = element
   resized = true
-  if (element) observe(element)
+  if (element) {
+    observe(element)
+    listening = new AbortController()
+    listen(element, listening.signal)
+  }
 }
 
 export function attachTopCanvas(element: HTMLCanvasElement | null): void {
   top = element
   resized = true
+}
+
+// The legend in the chart's top-left, written with textContent only when its Candle changes.
+type LegendField = 'time' | 'open' | 'high' | 'low' | 'close' | 'volume'
+const legend: Record<LegendField, HTMLElement | null> = {
+  time: null,
+  open: null,
+  high: null,
+  low: null,
+  close: null,
+  volume: null,
+}
+let legendRoot: HTMLElement | null = null
+let legendShown: { candle: Candle | null; increments: Increments | null } = {
+  candle: null,
+  increments: null,
+}
+
+export function attachLegend(element: HTMLElement | null): void {
+  legendRoot = element
+  legendShown = { candle: null, increments: null }
+}
+
+const legendRef = (field: LegendField) => (element: HTMLElement | null) => {
+  legend[field] = element
+  legendShown = { candle: null, increments: null }
+}
+
+/** Ref callbacks for the legend's values, stable for React. */
+export const attachLegendField: Record<LegendField, (element: HTMLElement | null) => void> = {
+  time: legendRef('time'),
+  open: legendRef('open'),
+  high: legendRef('high'),
+  low: legendRef('low'),
+  close: legendRef('close'),
+  volume: legendRef('volume'),
+}
+
+function writeLegend(candle: Candle | null, increments: Increments | null, interval: number): void {
+  if (candle === legendShown.candle && increments === legendShown.increments) return
+  legendShown = { candle, increments }
+  const text = (field: LegendField, value: string) => {
+    const element = legend[field]
+    if (element && element.textContent !== value) element.textContent = value
+  }
+  if (!candle || !increments) {
+    for (const field of Object.keys(legend) as LegendField[]) text(field, '—')
+    return
+  }
+  const price = (units: number) => formatUnits(units, increments.price)
+  text('time', candleTime(candle.start, interval))
+  text('open', price(candle.open))
+  text('high', price(candle.high))
+  text('low', price(candle.low))
+  text('close', price(candle.close))
+  text('volume', formatUnitsTo(candle.volume, increments.size, 4))
+  if (legendRoot) legendRoot.dataset.dir = candle.close >= candle.open ? 'up' : 'down'
 }
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -59,12 +288,14 @@ interface BaseDrawn {
   closedRevision: number
   palette: Palette | null
   increment: string | null
+  start: number
+  slots: number
 }
 
 /**
  * The candlestick chart: the Candles the worker has sent for every Market and Interval, and the
  * two canvases they are painted on. The base canvas is redrawn only when its data or view changes;
- * the top canvas every Frame (ADR 0012).
+ * the top canvas, with the crosshair, every Frame (ADR 0012).
  */
 export function createChart() {
   const mirrors = {} as Record<MarketId, Record<Interval, CandleMirror>>
@@ -76,22 +307,43 @@ export function createChart() {
   }
   clear()
   let layout: ChartLayout | null = null
-  let drawn: BaseDrawn = { mirror: null, closedRevision: -1, palette: null, increment: null }
+  let drawn: BaseDrawn = {
+    mirror: null,
+    closedRevision: -1,
+    palette: null,
+    increment: null,
+    start: 0,
+    slots: 0,
+  }
   let visible = 0
+  /** Markets whose Candles a restarted worker sends again from the start. */
+  const resetPending = new Set<MarketId>()
 
   return {
     /** Candles drawn on the last base redraw, for the status bar. */
     visible: () => visible,
 
-    /** Drops every Candle kept, for a Frame update that starts a new state (Replay or back to live). */
-    reset: clear,
+    /** Drops every Candle at once, for a Frame update that starts a new state (Replay, Back to live). */
+    clear(): void {
+      resetPending.clear()
+      clear()
+    },
 
     apply(market: MarketId, change: MarketChange): void {
       if (!change.candles) return
+      // The old Candles stay on screen until the new worker's first ones replace them all.
+      if (resetPending.delete(market)) {
+        for (const interval of INTERVALS) mirrors[market][interval] = createCandleMirror()
+      }
       for (const interval of INTERVALS) {
         const candles = change.candles[interval]
         if (candles) mergeCandles(mirrors[market][interval], candles)
       }
+    },
+
+    /** A restarted worker sends every Candle again, backfill included (ADR 0007). */
+    reset(): void {
+      for (const market of MARKETS) resetPending.add(market)
     },
 
     total(market: MarketId, interval: Interval): number {
@@ -101,7 +353,7 @@ export function createChart() {
     paint(
       market: MarketId,
       interval: Interval,
-      increment: string | null,
+      increments: Increments | null,
       palette: Palette,
       live: boolean,
       now: number,
@@ -110,9 +362,27 @@ export function createChart() {
       const topCtx = top?.getContext('2d')
       if (!baseCtx || !topCtx) return
       const { width, height, dpr } = size
+      const increment = increments?.price ?? null
       const mirror = mirrors[market][interval]
       const { candles } = mirror
       const forming = candles.at(-1)
+      const ms = INTERVAL_MS[interval]
+
+      if (mirror !== viewMirror) {
+        viewMirror = mirror
+        keyStart = null
+        setView(createChartView())
+      }
+      const plot = plotSize(width, height)
+      shown =
+        forming && plot
+          ? {
+              candles,
+              extent: { oldest: candles[0]!.start, newest: forming.start, interval: ms },
+              plotW: plot.plotW,
+            }
+          : null
+      const range = shown ? rangeOf(view, shown.extent, shown.plotW) : null
 
       const stale =
         resized ||
@@ -120,15 +390,24 @@ export function createChart() {
         drawn.closedRevision !== mirror.closedRevision ||
         drawn.palette !== palette ||
         drawn.increment !== increment ||
+        drawn.start !== range?.start ||
+        drawn.slots !== range?.slots ||
         !layout ||
         !forming ||
-        !fitsLayout(layout, forming)
+        !fitsLayout(layout, forming, candles.length - 1)
       if (stale) {
         resized = false
-        drawn = { mirror, closedRevision: mirror.closedRevision, palette, increment }
+        drawn = {
+          mirror,
+          closedRevision: mirror.closedRevision,
+          palette,
+          increment,
+          start: range?.start ?? 0,
+          slots: range?.slots ?? 0,
+        }
         baseCtx.setTransform(dpr, 0, 0, dpr, 0, 0)
         baseCtx.clearRect(0, 0, width, height)
-        layout = increment ? layoutChart(candles, INTERVAL_MS[interval], width, height) : null
+        layout = increment && range ? layoutChart(candles, ms, width, height, range) : null
         visible = 0
         if (layout && increment) {
           visible = paintBase(baseCtx, layout, candles, increment, palette)
@@ -143,10 +422,26 @@ export function createChart() {
 
       topCtx.setTransform(dpr, 0, 0, dpr, 0, 0)
       topCtx.clearRect(0, 0, width, height)
+      let cross: Crosshair | null = null
       if (layout && forming && increment) {
         const pulse = live && !reducedMotion.matches ? (now % 1400) / 1400 : 0
         paintTop(topCtx, layout, forming, increment, palette, live, pulse)
+        if (keyStart !== null) {
+          const candle = candles[firstFrom(candles, keyStart)]
+          if (candle?.start === keyStart)
+            cross = { start: keyStart, y: priceY(layout, candle.close) }
+          else keyStart = null
+        } else if (pointer && range && pointer.x < layout.plotW && pointer.y < layout.plotH) {
+          cross = { start: candleAt(range, ms, layout.plotW, pointer.x), y: pointer.y }
+        }
+        if (cross) paintCrosshair(topCtx, layout, cross, increment, palette)
       }
+      let legendCandle = forming ?? null
+      if (cross) {
+        const under = candles[firstFrom(candles, cross.start)]
+        if (under?.start === cross.start) legendCandle = under
+      }
+      writeLegend(legendCandle, increments, ms)
     },
   }
 }

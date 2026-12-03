@@ -93,12 +93,15 @@ function recordLive(source: Iterable<MarketEvent>): { live: MarketState; recordi
 function seen(state: MarketState, levels = 1000) {
   return {
     connection: state.connection,
+    gaps: state.gaps,
     markets: MARKETS.map((market) => {
       const data = state.markets[market]
       return {
         bids: topLevels(data.book.bids, levels),
         asks: topLevels(data.book.asks, levels),
+        stale: data.book.stale,
         lastPrice: data.lastPrice,
+        stats: data.stats,
         trades: tradesSince(data.trades, 0),
         candles: INTERVALS.map((interval) => candlesOf(state, market, interval)),
       }
@@ -150,14 +153,27 @@ describe('Replay of a Recording', () => {
     const source = [...events(40)]
     const gapAt = T0 + 15_000
     const at = source.findIndex((e) => e.receivedAt > gapAt)
-    source.splice(at, 0, { kind: 'connection', receivedAt: gapAt, state: 'stale' })
+    source.splice(
+      at,
+      0,
+      { kind: 'stale', receivedAt: gapAt, reason: 'gap' },
+      { kind: 'connection', receivedAt: gapAt, state: 'stale' },
+    )
     const { live, recording } = recordLive(source)
     const replay = replayFrom(recording, live, T0)
     playTo(replay, recording, gapAt - 1)
     expect(replay.state.connection).toBe('live')
+    expect(replay.state.markets['BTC-USD'].book.stale).toBe(false)
     playTo(replay, recording, gapAt)
     expect(replay.state.connection).toBe('stale')
-    expect(replayFrom(recording, live, T0 + 35_000).state.connection).toBe('stale')
+    expect(replay.state.markets['BTC-USD'].book.stale).toBe(true)
+    expect(replay.state.gaps).toBe(1)
+    const later = replayFrom(recording, live, T0 + 35_000).state
+    expect([later.connection, later.markets['ETH-USD'].book.stale, later.gaps]).toEqual([
+      'stale',
+      true,
+      1,
+    ])
   })
 })
 

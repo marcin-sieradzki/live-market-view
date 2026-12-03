@@ -9,7 +9,7 @@ Checked from a real Chrome on 2026-12-03, BTC-USD and ETH-USD, 15 seconds. The c
 - `sequence_num` is one counter per connection, across all channels, starting at 0 and contiguous. A skipped number is a Gap (ADR 0007).
 - Every message: `{"channel","timestamp","sequence_num","events":[...]}`. Prices and sizes are decimal strings.
 - `level2` arrives on channel `l2_data`. First a `snapshot` event per Market, then `update` events: `{"type","product_id","updates":[{"side":"bid"|"offer","event_time","price_level","new_quantity"}]}`. `new_quantity` `"0"` removes the Level. The ask side is called `offer`.
-- `market_trades`: a `snapshot` event with recent trades, then `update` events: `{"type","trades":[{"product_id","trade_id","price","size","time","side":"BUY"|"SELL"}]}`. Check against price movement whether `side` is the taker's or the maker's before drawing arrows.
+- `market_trades`: a `snapshot` event with recent trades, then `update` events: `{"type","trades":[{"product_id","trade_id","price","size","time","side":"BUY"|"SELL"}]}`. `side` is the **maker's** side: checked 2026-12-03 against `ticker` best bid and ask over 15 s, 106 of 118 `BUY` trades printed at the bid and 250 of 263 `SELL` trades at the ask. So the aggressor (taker) bought on `SELL` and sold on `BUY`; draw the up arrow for `SELL`.
 - `heartbeats`: about one a second, `{"current_time","heartbeat_counter"}`; used by the watchdog.
 
 Samples, one per kind (receive time in ms, a tab, then the message; snapshots cut to two Levels per side):

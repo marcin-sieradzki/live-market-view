@@ -21,6 +21,8 @@ export interface Book {
   asks: BookSide
   /** Sequence number of the last Book event applied, for the Gap check (ADR 0007). */
   seq: number
+  /** May be wrong after a Gap or a lost connection, until the next snapshot (ADR 0007). */
+  stale: boolean
 }
 
 function createSide(sign: 1 | -1): BookSide {
@@ -28,7 +30,7 @@ function createSide(sign: 1 | -1): BookSide {
 }
 
 export function createBook(): Book {
-  return { bids: createSide(1), asks: createSide(-1), seq: -1 }
+  return { bids: createSide(1), asks: createSide(-1), seq: -1, stale: false }
 }
 
 /** Replaces a side with a snapshot's flat `[price, size, …]`, sorting once. */
@@ -100,4 +102,20 @@ export function bestBid(book: Book): Level | null {
 
 export function bestAsk(book: Book): Level | null {
   return best(book.asks)
+}
+
+/**
+ * The nearest `n` Levels of a side as flat `[price, cumulative size, …]`, nearest the Spread
+ * first: what the depth chart draws.
+ */
+export function cumulativeLevels(side: BookSide, n: number): number[] {
+  const { prices, sizes } = side
+  const out: number[] = []
+  let total = 0
+  for (let i = prices.length - 1; i >= 0 && out.length < n * 2; i -= 1) {
+    const price = prices[i]!
+    total += sizes.get(price)!
+    out.push(price, total)
+  }
+  return out
 }

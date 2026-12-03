@@ -38,6 +38,15 @@ export function parseMessage(
   receivedAt: number,
   increments: Record<MarketId, Increments>,
 ): MarketEvent[] {
+  return readMessage(raw, receivedAt, increments).events
+}
+
+/** One raw Feed message: its sequence number, which every message has, and its market events. */
+export function readMessage(
+  raw: string,
+  receivedAt: number,
+  increments: Record<MarketId, Increments>,
+): { seq: number; events: MarketEvent[] } {
   const message = JSON.parse(raw) as RawMessage
   const seq = message.sequence_num
   const out: MarketEvent[] = []
@@ -89,5 +98,5 @@ export function parseMessage(
       out.push({ kind: 'heartbeat', seq, receivedAt, counter: event.heartbeat_counter ?? 0 })
     }
   }
-  return out
+  return { seq, events: out }
 }

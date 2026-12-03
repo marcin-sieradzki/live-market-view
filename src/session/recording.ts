@@ -43,8 +43,8 @@ interface Chunk {
   kind: Uint8Array
   market: Uint8Array
   receivedAt: Float64Array
-  /** The Feed's sequence number, or for an `OTHER` event its index in `others`. */
-  seq: Uint32Array
+  /** A Book event's sequence number, a Trade's trade id, or an `OTHER` event's index in `others`. */
+  ref: Float64Array
   /** A Trade's exchange time (ADR 0013), as ms before or after its receive time. */
   time: Int32Array
   /** Where the event's Levels end in `price`/`size`; a Book event's bids end at `bidEnd`. */
@@ -88,7 +88,7 @@ function createChunk(id: number, start: number, snapshot: Snapshot): Chunk {
     kind: new Uint8Array(EVENTS_AT_FIRST),
     market: new Uint8Array(EVENTS_AT_FIRST),
     receivedAt: new Float64Array(EVENTS_AT_FIRST),
-    seq: new Uint32Array(EVENTS_AT_FIRST),
+    ref: new Float64Array(EVENTS_AT_FIRST),
     time: new Int32Array(EVENTS_AT_FIRST),
     levelEnd: new Uint32Array(EVENTS_AT_FIRST),
     bidEnd: new Uint32Array(EVENTS_AT_FIRST),
@@ -114,7 +114,7 @@ function trim(chunk: Chunk): void {
   chunk.kind = chunk.kind.slice(0, n)
   chunk.market = chunk.market.slice(0, n)
   chunk.receivedAt = chunk.receivedAt.slice(0, n)
-  chunk.seq = chunk.seq.slice(0, n)
+  chunk.ref = chunk.ref.slice(0, n)
   chunk.time = chunk.time.slice(0, n)
   chunk.levelEnd = chunk.levelEnd.slice(0, n)
   chunk.bidEnd = chunk.bidEnd.slice(0, n)
@@ -142,7 +142,7 @@ function append(chunk: Chunk, event: MarketEvent): void {
   chunk.kind = grown(chunk.kind, i + 1)
   chunk.market = grown(chunk.market, i + 1)
   chunk.receivedAt = grown(chunk.receivedAt, i + 1)
-  chunk.seq = grown(chunk.seq, i + 1)
+  chunk.ref = grown(chunk.ref, i + 1)
   chunk.time = grown(chunk.time, i + 1)
   chunk.levelEnd = grown(chunk.levelEnd, i + 1)
   chunk.bidEnd = grown(chunk.bidEnd, i + 1)
@@ -151,21 +151,22 @@ function append(chunk: Chunk, event: MarketEvent): void {
     case 'trade':
       chunk.kind[i] = event.side === 'buy' ? TRADE_BUY : TRADE_SELL
       chunk.market[i] = MARKETS.indexOf(event.market)
-      chunk.seq[i] = event.seq
+      // Market state takes each trade id once (a resubscribe resends some), so it is kept.
+      chunk.ref[i] = Number(event.tradeId)
       chunk.time[i] = event.time - event.receivedAt
       pushLevels(chunk, [event.price, event.size])
       break
     case 'book':
       chunk.kind[i] = event.snapshot ? BOOK_SNAPSHOT : BOOK_UPDATE
       chunk.market[i] = MARKETS.indexOf(event.market)
-      chunk.seq[i] = event.seq
+      chunk.ref[i] = event.seq
       pushLevels(chunk, event.bids)
       chunk.bidEnd[i] = chunk.levels
       pushLevels(chunk, event.asks)
       break
     default:
       chunk.kind[i] = OTHER
-      chunk.seq[i] = chunk.others.length
+      chunk.ref[i] = chunk.others.length
       chunk.others.push(event)
   }
   chunk.levelEnd[i] = chunk.levels
@@ -213,18 +214,18 @@ function sizeAt(chunk: Chunk, l: number): number {
 
 function decode(chunk: Chunk, i: number): MarketEvent {
   const kind = chunk.kind[i]!
-  if (kind === OTHER) return chunk.others[chunk.seq[i]!]!
+  if (kind === OTHER) return chunk.others[chunk.ref[i]!]!
   const market = MARKETS[chunk.market[i]!]!
   const from = i === 0 ? 0 : chunk.levelEnd[i - 1]!
   const receivedAt = chunk.receivedAt[i]!
-  const seq = chunk.seq[i]!
+  const id = chunk.ref[i]!
   if (kind === TRADE_BUY || kind === TRADE_SELL) {
     return {
       kind: 'trade',
-      seq,
+      seq: 0,
       receivedAt,
       market,
-      tradeId: '',
+      tradeId: String(id),
       price: chunk.price[from]!,
       size: sizeAt(chunk, from),
       side: kind === TRADE_BUY ? 'buy' : 'sell',
@@ -239,7 +240,7 @@ function decode(chunk: Chunk, i: number): MarketEvent {
   const bidEnd = chunk.bidEnd[i]!
   return {
     kind: 'book',
-    seq,
+    seq: id,
     receivedAt,
     market,
     snapshot: kind === BOOK_SNAPSHOT,
@@ -324,7 +325,7 @@ export function recordingBytes(recording: Recording): number {
       chunk.kind,
       chunk.market,
       chunk.receivedAt,
-      chunk.seq,
+      chunk.ref,
       chunk.time,
       chunk.levelEnd,
       chunk.bidEnd,
