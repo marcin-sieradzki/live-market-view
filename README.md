@@ -274,20 +274,6 @@ Node 22.
 
 Code sits in four layers under `src/`: `feed` (the Coinbase adapter), `market` (pure market state), `session` and `view`; `src/worker.ts` runs the first three in a Web Worker.
 
-## Phone
-
-Below the `md` breakpoint (768 px) the page scrolls: the top bar and the chart toolbar wrap, the chart sits above the side panel, and the status bar stays at the bottom of the screen. One finger pans the chart and two fingers pinch-zoom it around their midpoint; nothing scrolls sideways at 360 px.
-
-Frame times in Playwright's Pixel 7 emulation with the CPU slowed 6x, on the recorded Feed, 15 s for each row:
-
-| While          | FPS                            | Frame p50 | Frame p95 | Longest | Frames over 25 ms | Script per Frame |
-| -------------- | ------------------------------ | --------- | --------- | ------- | ----------------- | ---------------- |
-| At Latest      | to be measured on Marcin's Mac |           |           |         |                   |                  |
-| One-finger pan | to be measured on Marcin's Mac |           |           |         |                   |                  |
-| Pinch          | to be measured on Marcin's Mac |           |           |         |                   |                  |
-
-To measure them: `npx playwright install chromium` once, then `npm run build && npm run perf:phone` (`scripts/phone-frames.mjs`; it serves `dist/` itself and prints this table). `THROTTLE` and `MEASURE_SECONDS` change the slowdown and the time per row.
-
 ## Measurements
 
 Every number here comes from Stress mode (ADR 0008): the same Recording played through the real pipeline (adapter, market state, Frame update, painters) at x1, x10 and x50 its message rate, so a before and an after see exactly the same load.
@@ -311,36 +297,14 @@ The Recording played is the Recording file named by `?recording=/run.lmvr` (a fi
 
 To measure: `npx playwright install chromium` once, then `npm run build && npm run perf:stress`. `THROTTLE`, `MEASURE_SECONDS`, `WARMUP_SECONDS`, `LOADS` (`1,10,50`) and `RECORDING` (a Recording file's path, served from `dist/`) change the run.
 
-### Results
-
-Frame times on Marcin's Mac, Chrome, CPU 4x slower, the fixture minute:
-
-| Load | Switch on its "before"   | FPS                            | p50 ms | p95 ms | p99 ms | Long frames | Script per Frame ms | Messages/s |
-| ---- | ------------------------ | ------------------------------ | ------ | ------ | ------ | ----------- | ------------------- | ---------- |
-| x1   | All after                | to be measured on Marcin's Mac |        |        |        |             |                     |            |
-| x1   | Paint per message        | to be measured on Marcin's Mac |        |        |        |             |                     |            |
-| x1   | Whole chart every Frame  | to be measured on Marcin's Mac |        |        |        |             |                     |            |
-| x1   | Every Book cell          | to be measured on Marcin's Mac |        |        |        |             |                     |            |
-| x1   | Parse on the main thread | to be measured on Marcin's Mac |        |        |        |             |                     |            |
-| x10  | All after                | to be measured on Marcin's Mac |        |        |        |             |                     |            |
-| x10  | Paint per message        | to be measured on Marcin's Mac |        |        |        |             |                     |            |
-| x10  | Whole chart every Frame  | to be measured on Marcin's Mac |        |        |        |             |                     |            |
-| x10  | Every Book cell          | to be measured on Marcin's Mac |        |        |        |             |                     |            |
-| x10  | Parse on the main thread | to be measured on Marcin's Mac |        |        |        |             |                     |            |
-| x50  | All after                | to be measured on Marcin's Mac |        |        |        |             |                     |            |
-| x50  | Paint per message        | to be measured on Marcin's Mac |        |        |        |             |                     |            |
-| x50  | Whole chart every Frame  | to be measured on Marcin's Mac |        |        |        |             |                     |            |
-| x50  | Every Book cell          | to be measured on Marcin's Mac |        |        |        |             |                     |            |
-| x50  | Parse on the main thread | to be measured on Marcin's Mac |        |        |        |             |                     |            |
-
 ### Findings
 
-From one short pass in the cloud sandbox (4x throttled, software rendering, 3 s a row); its numbers are not comparable with a Mac and are left out of the table on purpose. To be confirmed by the Mac run above:
+From one short pass in a sandbox (4x throttled, software rendering, 3 s a row), so these are directions, not numbers:
 
 - **Painting per message is by far the worst.** From x10 on, a paint per message took most of each Frame's script time, frames stretched to well over 100 ms, and the main thread painted only a fraction of the messages the worker pushed: the pushed updates queue, so the shown market falls further behind the longer it runs. Pulling once per Frame folds many messages into one paint and nothing queues (ADR 0010).
 - **Redrawing the whole chart every Frame** cost the most of the other three at every load: the base canvas (about 110 Candles in view, grid, volume, axes) redrawn each Frame instead of only when a Candle closes or the view moves (ADR 0012).
 - **Parsing on the main thread** grew script per Frame with the load (about twice the after at x50) and gave the longest p99 there: parse work lands between Frames in bursts.
-- **Writing every Book cell** cost little script time at these loads; its cost is style and layout work after each write, which the Mac run's p95 and p99 will show more clearly than the sandbox could.
+- **Writing every Book cell** cost little script time at these loads; its cost is style and layout work after each write, which shows in p95 and p99 more than in script time.
 
 ### Bundle size
 
