@@ -42,10 +42,12 @@ const loop = startFrameLoop(
 if (feed === 'fixture' || import.meta.env.DEV) {
   Object.assign(window, { __lmv: { breakPanel, crashWorker: loop.crashWorker } })
 }
-// For the Stress script (scripts/stress-frames.mjs): set the load and switches, read the numbers.
+// For the Stress script (scripts/stress-frames.mjs): set the load and switches, read the numbers;
+// and, as Stress mode plays a Recording, never the live Feed, Playwright may break its panels too.
 if (stress) {
   Object.assign(window, {
     __lmv: {
+      breakPanel,
       stress: {
         set: (change: Partial<StressSettings>) => useUi.getState().setStress(change),
         get: () => useUi.getState().stress,
