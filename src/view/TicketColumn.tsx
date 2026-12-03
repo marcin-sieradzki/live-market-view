@@ -4,8 +4,16 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
 } from '@ui-sdk/react/segmented-control'
+import {
+  Slider,
+  SliderControl,
+  SliderIndicator,
+  SliderThumb,
+  SliderTrack,
+} from '@ui-sdk/react/slider'
 import { useId, useState, type FormEvent } from 'react'
 import {
+  MAX_LEVERAGE,
   MIN_ORDER,
   type MarketId,
   type OrderResult,
@@ -23,6 +31,7 @@ import { useUi } from './ui-store.ts'
 const BASE: Record<MarketId, string> = { 'BTC-USD': 'BTC', 'ETH-USD': 'ETH' }
 const LABEL = 'font-number text-[10px] tracking-[0.12em] text-mut uppercase'
 const SIGNED = 'data-[sign=up]:text-up data-[sign=down]:text-down'
+const LEVERAGE_TICKS = ['1x', '2', '3', '4', '5', '6', '7', '8', '9', '10x']
 
 type OrderType = 'market' | 'limit'
 
@@ -160,6 +169,7 @@ function Ticket() {
   const [limit, setLimit] = useState('')
   const [note, setNote] = useState<{ text: string; kind: 'done' | 'block' } | null>(null)
   const [placing, setPlacing] = useState(false)
+  const [leverage, setLeverage] = useState(1)
   const base = BASE[market]
   const sizeId = useId()
   const priceId = useId()
@@ -190,8 +200,8 @@ function Ticket() {
     setPlacing(true)
     const result = await sendPaper(
       type === 'limit'
-        ? { do: 'limit', market, side, price, size: { usd } }
-        : { do: 'order', market, side, size: { usd } },
+        ? { do: 'limit', market, side, price, size: { usd }, leverage }
+        : { do: 'order', market, side, size: { usd }, leverage },
     )
     setPlacing(false)
     setNote(describe(result))
@@ -279,10 +289,44 @@ function Ticket() {
           </div>
         </div>
       )}
+      <Slider
+        min={1}
+        max={MAX_LEVERAGE}
+        step={1}
+        value={leverage}
+        format={(value: number) => `${value}x`}
+        onValueChange={(value) => {
+          if (typeof value === 'number') setLeverage(value)
+        }}
+        className="min-w-0 gap-1"
+      >
+        <div className="flex items-baseline justify-between">
+          <span className={LABEL} aria-hidden="true">
+            Leverage
+          </span>
+          <span className="font-number text-[12px] font-semibold">{leverage}x</span>
+        </div>
+        <SliderControl className="h-5">
+          <SliderTrack className="h-1 bg-raise">
+            <SliderIndicator className="bg-acc" />
+            <SliderThumb aria-label="Leverage" className="size-4 border-acc bg-panel" />
+          </SliderTrack>
+        </SliderControl>
+        <div
+          aria-hidden="true"
+          className="font-number flex justify-between px-[5px] text-[10.5px] text-mut"
+        >
+          {LEVERAGE_TICKS.map((tick) => (
+            <span key={tick}>{tick}</span>
+          ))}
+        </div>
+      </Slider>
       <p className="m-0 text-[12px] leading-[1.35] text-mut">
         {type === 'market'
-          ? 'Fills at once against the live Book, Level by Level, at 1x. Fee 0.05%.'
-          : 'Rests until a real Trade prints through its price, then fills at it. Fee 0.02%; a price that crosses the Book fills at once at 0.05%.'}
+          ? 'Fills at once against the live Book, Level by Level. Fee 0.05%.'
+          : 'Rests until a real Trade prints through its price, then fills at it. Fee 0.02%; a price that crosses the Book fills at once at 0.05%.'}{' '}
+        Margin is size ÷ leverage; the Position is liquidated when its margin left falls below 0.5%
+        of its size.
       </p>
       <Button
         type="submit"

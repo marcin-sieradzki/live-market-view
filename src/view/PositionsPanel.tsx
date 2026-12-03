@@ -31,6 +31,7 @@ function PositionRow({ market, onClose }: { market: MarketId; onClose(market: Ma
       <td data-part="mid" className={CELL} />
       <td data-part="pnl" className={cn(CELL, SIGNED)} />
       <td data-part="margin" className={CELL} />
+      <td data-part="liquidation" className={cn(CELL, 'text-warn')} />
       <td className={cn(CELL, 'w-[72px]')}>
         <Button
           onClick={() => onClose(market)}
@@ -145,6 +146,9 @@ export function PositionsPanel() {
                   </th>
                   <th scope="col" className={HEAD}>
                     Margin
+                  </th>
+                  <th scope="col" className={HEAD}>
+                    Liquidation
                   </th>
                   <th scope="col" className={HEAD}>
                     <span className="sr-only">Close</span>

@@ -73,12 +73,12 @@ export async function createPaperDesk({
       case 'cancel':
         return cancelOrder(account, live, command.id)
       case 'limit': {
-        const { market, side, size, price } = command
-        return placeLimitOrder(account, live, { market, side, size, price }, now())
+        const { market, side, size, price, leverage } = command
+        return placeLimitOrder(account, live, { market, side, size, price, leverage }, now())
       }
       case 'order': {
-        const { market, side, size } = command
-        return placeMarketOrder(account, live, { market, side, size })
+        const { market, side, size, leverage } = command
+        return placeMarketOrder(account, live, { market, side, size, leverage })
       }
     }
   }
@@ -89,8 +89,10 @@ export async function createPaperDesk({
       if (result.filled || result.reason === undefined) changed()
       return result
     },
-    receive(event, live) {
-      if (applyMarketEvent(account, live, event).length > 0) changed()
+    apply(event, live) {
+      const happened = applyMarketEvent(account, live, event)
+      if (happened.length > 0) changed()
+      return happened
     },
     reset() {
       account = createPaperAccount()

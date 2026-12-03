@@ -206,7 +206,7 @@ self.onmessage = (message: MessageEvent<ToWorker>) => {
     case 'pull': {
       stress?.wanted(data.wanted)
       const update = session.takeFrameUpdate(data.wanted)
-      // Stress mode plays a Recording through the live state: its Trades must fill no Order.
+      // Stress mode's live state is a Recording: the account never sees it (ADR 0017).
       if (update?.connection === 'live' && feed.feed !== 'stress') void loadPaper()
       post({ type: 'update', update })
       break

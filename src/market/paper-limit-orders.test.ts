@@ -116,6 +116,7 @@ describe('limit Orders on the Paper account', () => {
         notional: usd(99),
         fee: usd(0.0198),
         levels: 0,
+        reason: 'limit',
         order: 1,
       },
     ])
@@ -290,5 +291,21 @@ describe('limit Orders on the Paper account', () => {
     expect(value.positions).toEqual([])
     expect(Number.isSafeInteger(value.balance)).toBe(true)
     expect(value.balance).toBe(value.equity)
+  })
+})
+
+describe('limit Orders with leverage', () => {
+  it('sets aside margin at the Order’s leverage, and opens the Position at it', () => {
+    const account = createPaperAccount()
+    const state = tight()
+    placeLimitOrder(account, state, { ...buyAt(9900, 99), leverage: 5 }, 0)
+    // $99 ÷ 5 of margin and the $0.0198 maker fee.
+    expect(valueAccount(account, state).balance).toBe(usd(10_000 - 19.8 - 0.0198))
+    print(account, state, 9899)
+    expect(valueAccount(account, state).positions[0]).toMatchObject({
+      leverage: 5,
+      margin: usd(19.8),
+    })
+    expect(valueAccount(account, state).balance).toBe(usd(10_000 - 19.8 - 0.0198))
   })
 })

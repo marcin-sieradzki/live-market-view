@@ -5,7 +5,7 @@ import {
   type MarketId,
   type MarketState,
 } from '../market/market-state.ts'
-import type { LimitOrder, MarketOrder, OrderResult } from '../market/paper-account.ts'
+import type { AccountEvent, LimitOrder, MarketOrder, OrderResult } from '../market/paper-account.ts'
 import {
   createFrameUpdater,
   type AccountView,
@@ -51,11 +51,14 @@ export type PaperCommand =
  */
 export interface PaperDesk {
   trade(command: PaperCommand, live: MarketState): OrderResult
-  /** A live event, after the live market state has taken it: Trades fill resting Orders. */
-  receive(event: MarketEvent, live: MarketState): void
   /** Back to $10,000 with nothing open, and nothing of the old account kept. */
   reset(): void
   value(live: MarketState): AccountView
+  /**
+   * A live market event, after market state took it: Trades fill resting limit Orders and Book
+   * changes liquidate here (ADR 0017).
+   */
+  apply(event: MarketEvent, live: MarketState): AccountEvent[]
 }
 
 export interface SessionOptions {
@@ -140,7 +143,7 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
       received.events += 1
       record(recording, event, live)
       applyEvent(live, event)
-      paper?.receive(event, live)
+      paper?.apply(event, live)
     },
     /** Called once per Feed message, before its events arrive through `receive`. */
     countMessage(): void {

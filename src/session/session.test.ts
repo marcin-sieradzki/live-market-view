@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { MarketEvent } from '../market/market-state.ts'
 import { decodeRecording } from './recording-file.ts'
 import { createSession } from './session.ts'
+import { createPaperDesk } from './trading.ts'
 
 const heartbeat: MarketEvent = { kind: 'heartbeat', seq: 1, receivedAt: 0, counter: 1 }
 
@@ -216,25 +217,44 @@ describe('a Recording file in the Session', () => {
   })
 })
 
-describe('the Session’s Paper account (ADR 0017)', () => {
-  it('fills a resting limit Order when a live Trade prints through its price', async () => {
-    const { createPaperDesk } = await import('./trading.ts')
+describe('the Paper account in the Session', () => {
+  const book = (seq: number, bid: number, ask: number): MarketEvent => ({
+    kind: 'book',
+    seq,
+    receivedAt: T0 + seq,
+    market: 'BTC-USD',
+    snapshot: true,
+    bids: [bid, 1_000_000_000],
+    asks: [ask, 1_000_000_000],
+  })
+  const increments: MarketEvent = {
+    kind: 'increments',
+    receivedAt: T0,
+    market: 'BTC-USD',
+    increments: { price: '0.01', size: '0.00000001' },
+  }
+
+  it('liquidates a live Position on the Book change that crosses its liquidation price', async () => {
     const session = createSession({ now: () => T0 })
-    session.receive({
-      kind: 'increments',
-      receivedAt: T0,
+    session.attachPaper(await createPaperDesk({ storage: null }))
+    session.receive(increments)
+    session.receive(book(1, 9999, 10000))
+    session.trade({
+      do: 'order',
       market: 'BTC-USD',
-      increments: { price: '0.01', size: '0.00000001' },
+      side: 'buy',
+      size: { usd: 100_000_000 },
+      leverage: 10,
     })
-    session.receive({
-      kind: 'book',
-      seq: 1,
-      receivedAt: T0,
-      market: 'BTC-USD',
-      snapshot: true,
-      bids: [9999, 100_000_000],
-      asks: [10000, 100_000_000],
-    })
+    expect(session.takeFrameUpdate()?.account?.positions[0]?.liquidation).toBe(9045)
+    session.receive(book(2, 9040, 9041))
+    expect(session.takeFrameUpdate()?.account?.positions).toEqual([])
+  })
+
+  it('fills a resting limit Order when a live Trade prints through its price', async () => {
+    const session = createSession({ now: () => T0 })
+    session.receive(increments)
+    session.receive(book(1, 9999, 10000))
     session.attachPaper(await createPaperDesk({ storage: null }))
     const placed = session.trade({
       do: 'limit',

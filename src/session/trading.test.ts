@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { applyEvent, createMarketState, type MarketState } from '../market/market-state.ts'
+import {
+  applyEvent,
+  createMarketState,
+  type MarketEvent,
+  type MarketState,
+} from '../market/market-state.ts'
 import { createPaperDesk, type AccountStorage } from './trading.ts'
 
 /** Money is in millionths of a dollar. */
@@ -213,6 +218,38 @@ describe('the saved format', () => {
   })
 })
 
+describe('a Liquidation kept across reloads', () => {
+  it('saves the account a Liquidation changed, and nothing for Book changes that change nothing', async () => {
+    const storage = memoryStorage()
+    const live = liveBook()
+    const desk = await createPaperDesk({ storage })
+    desk.trade({ ...buy(100), leverage: 10 }, live)
+    await desk.saving()
+    const writes = storage.writes
+    const book = (seq: number, bid: number) => {
+      const event: MarketEvent = {
+        kind: 'book',
+        seq,
+        receivedAt: 0,
+        market: 'BTC-USD',
+        snapshot: true,
+        bids: [bid, 10 * BTC],
+        asks: [bid + 1, 10 * BTC],
+      }
+      applyEvent(live, event)
+      return desk.apply(event, live)
+    }
+    expect(book(2, 9500)).toEqual([])
+    await desk.saving()
+    expect(storage.writes).toBe(writes)
+    // 1 BTC from 100.00 at 10x is liquidated below a Mid price of 90.4523.
+    expect(book(3, 9000)).toHaveLength(1)
+    await desk.saving()
+    const reloaded = await createPaperDesk({ storage })
+    expect(reloaded.value(live).positions).toEqual([])
+  })
+})
+
 describe('limit Orders kept across reloads (ADR 0017)', () => {
   it('saves a resting Order, its cancel and a Trade-through Fill', async () => {
     const storage = memoryStorage()
@@ -248,7 +285,7 @@ describe('limit Orders kept across reloads (ADR 0017)', () => {
       time: 1,
     } as const
     applyEvent(live, trade)
-    reloaded.receive(trade, live)
+    reloaded.apply(trade, live)
     await reloaded.saving()
     expect(storage.writes).toBeGreaterThan(writes)
     expect(storage.saved).toMatchObject({ account: { orders: [], nextOrderId: 3 } })
