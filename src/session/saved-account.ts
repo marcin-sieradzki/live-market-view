@@ -80,6 +80,24 @@ function readStats(saved: Record<string, unknown>): TradeStats {
   return stats
 }
 
+function isOrder(value: unknown, nextId: number): boolean {
+  return (
+    isRecord(value) &&
+    isMoney(value.id) &&
+    (value.id as number) > 0 &&
+    (value.id as number) < nextId &&
+    (MARKETS as readonly string[]).includes(value.market as string) &&
+    (value.side === 'buy' || value.side === 'sell') &&
+    isMoney(value.size) &&
+    (value.size as number) > 0 &&
+    isMoney(value.price) &&
+    (value.price as number) > 0 &&
+    isMoney(value.placedAt) &&
+    isMoney(value.reserved) &&
+    (value.reserved as number) >= 0
+  )
+}
+
 /**
  * The account a save holds, or null when it can't be trusted (another version, or a field this
  * release relies on that is missing its kind), and the account starts again at $10,000.
@@ -101,6 +119,9 @@ export function restoreAccount(saved: unknown): { account: PaperAccount; savedAt
   // A closed trade this release can't read is left out of the History rather than losing it all.
   account.history = (account.history as unknown[]).filter(isClosedTrade)
   account.stats = readStats(account.stats as Record<string, unknown>)
+  if (!isMoney(account.nextOrderId)) return null
+  const nextId = account.nextOrderId as number
+  if (!(account.orders as unknown[]).every((order) => isOrder(order, nextId))) return null
   const savedAt = isMoney(saved.savedAt) ? saved.savedAt : 0
   return { account: account as unknown as PaperAccount, savedAt }
 }

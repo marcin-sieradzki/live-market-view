@@ -15,6 +15,7 @@ import {
   valueAccount,
   STARTING_BALANCE,
   HISTORY_LENGTH,
+  placeLimitOrder,
 } from './paper-account.ts'
 
 /** Money is in millionths of a dollar. */
@@ -61,6 +62,7 @@ describe('the Paper account', () => {
       positions: [],
       history: [],
       stats: expect.objectContaining({ trades: 0 }),
+      orders: [],
     })
   })
 
@@ -842,6 +844,44 @@ describe('the History of closed trades (seam 7)', () => {
       'liquidation',
     ])
     expect(account.history[2]).toMatchObject({ exit: 8000, pnl: usd(-10 - 0.05) })
+  })
+
+  it('records a limit Order that closes a Position at its price, with the maker fee', () => {
+    const account = createPaperAccount()
+    const state = bookOf([9999, 10 * BTC], [10000, 10 * BTC])
+    placeMarketOrder(account, state, { market: 'BTC-USD', side: 'buy', size: { usd: usd(100) } })
+    placeLimitOrder(
+      account,
+      state,
+      { market: 'BTC-USD', side: 'sell', price: 10100, size: { units: BTC } },
+      0,
+    )
+    applyMarketEvent(account, state, {
+      kind: 'trade',
+      seq: 0,
+      receivedAt: 50,
+      market: 'BTC-USD',
+      tradeId: 1,
+      price: 10101,
+      size: 1,
+      side: 'buy',
+      time: 0,
+    })
+    // Sold at 101.00 as maker: +$1, less $0.05 to open and 0.02% of $101 to close.
+    expect(account.history).toEqual([
+      {
+        reason: 'manual',
+        market: 'BTC-USD',
+        side: 'long',
+        size: BTC,
+        entry: 10000,
+        exit: 10100,
+        fees: usd(0.05 + 0.0202),
+        pnl: usd(1 - 0.05 - 0.0202),
+        at: 50,
+      },
+    ])
+    expect(account.balance).toBe(STARTING_BALANCE + usd(1 - 0.05 - 0.0202))
   })
 
   it('keeps the latest trades only, while the Stats count them all', () => {

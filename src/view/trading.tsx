@@ -3,10 +3,18 @@
 import { paintAccount } from './account-panel.ts'
 import { PositionsPanel } from './PositionsPanel.tsx'
 import { TicketColumn } from './TicketColumn.tsx'
+import { paintEstimate } from './ticket-estimate.ts'
 import { abandonPaper, settlePaper } from './paper-commands.ts'
 import { trading } from './trading-bridge.ts'
 
-trading.view = { paint: paintAccount, reply: settlePaper, restarted: abandonPaper }
+trading.view = {
+  paint() {
+    paintAccount()
+    paintEstimate()
+  },
+  reply: settlePaper,
+  restarted: abandonPaper,
+}
 
 /** Layout T2's trading panels: the ticket column and, under the chart, the Positions panel. */
 export default function Trading() {

@@ -3,6 +3,7 @@ import type {
   Increments,
   MarketId,
   PaperResult,
+  TicketEstimate,
   ToWorker,
 } from '../session/protocol.ts'
 
@@ -21,6 +22,8 @@ export interface TradingView {
  */
 export const trading = {
   account: null as AccountView | null,
+  /** What the ticket's typed Order would get on the live Book, as the worker last sent it. */
+  estimate: null as TicketEstimate | null,
   markets: null as Record<MarketId, { increments: Increments | null }> | null,
   post: null as ((message: ToWorker) => void) | null,
   view: null as TradingView | null,

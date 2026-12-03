@@ -1,7 +1,7 @@
 import { Button } from '@ui-sdk/react/button'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs'
 import { useId, useState, type FormEvent } from 'react'
-import { MARKETS, type MarketId } from '../session/protocol.ts'
+import { MARKETS, MAX_ORDERS, type MarketId } from '../session/protocol.ts'
 import { attachAccount, incrementsFor } from './account-panel.ts'
 import { cn } from './cn.ts'
 import { exitsFrom, PRICE_INPUT } from './exits.ts'
@@ -68,6 +68,40 @@ function PositionRow({
           className={MINI}
         >
           Close
+        </Button>
+      </td>
+    </tr>
+  )
+}
+
+const ORDER_SLOTS = Array.from({ length: MAX_ORDERS }, (_, i) => i)
+
+/**
+ * One of a fixed set of rows for resting Orders (the Paper account caps them at MAX_ORDERS). The
+ * frame loop gives each row its Order's id and writes its cells; Cancel reads the id back.
+ */
+function OrderRow({ onCancel }: { onCancel(row: HTMLElement | null): void }) {
+  return (
+    <tr data-order-slot hidden className="h-8 shadow-[inset_0_1px_0_var(--hair)]">
+      <th scope="row" data-part="market" className={cn(CELL, 'text-left font-semibold')} />
+      <td data-part="side" className={cn(CELL, SIGNED)} />
+      <td className={CELL}>Limit</td>
+      <td data-part="size" className={CELL} />
+      <td data-part="price" className={CELL} />
+      <td data-part="away" className={CELL} />
+      <td className={CELL}>
+        <span data-part="tp" className="text-up" /> <span className="text-mut">/</span>{' '}
+        <span data-part="sl" className="text-down" />
+      </td>
+      <td data-part="placed" className={cn(CELL, 'text-mut')} />
+      <td className={cn(CELL, 'w-[80px]')}>
+        <Button
+          data-part="cancel"
+          onClick={(event) => onCancel(event.currentTarget.closest('tr'))}
+          aria-label="Cancel this Order"
+          className="h-[26px] rounded-[8px] border-0 bg-raise px-2.5 text-[12px] font-medium text-fg shadow-[inset_0_0_0_1px_var(--hair)]"
+        >
+          Cancel
         </Button>
       </td>
     </tr>
@@ -154,18 +188,25 @@ function ExitsEditor({ market, onDone }: { market: MarketId; onDone(): void }) {
   )
 }
 
-/** Layout T2's panel under the chart (ADR 0017): the Paper account's Positions, History and Stats. */
+/** Layout T2's panel under the chart (ADR 0017): the Paper account's Positions, Orders, History and Stats. */
 export function PositionsPanel() {
   const [note, setNote] = useState<string | null>(null)
   const [editing, setEditing] = useState<MarketId | null>(null)
   const close = async (market: MarketId) => {
     const result = await sendPaper({ do: 'close', market })
-    setNote(result.filled ? null : result.reason)
+    setNote(result.filled ? null : (result.reason ?? null))
     if (result.filled && editing === market) setEditing(null)
+  }
+  const [orderNote, setOrderNote] = useState<string | null>(null)
+  const cancel = async (row: HTMLElement | null) => {
+    const id = Number(row?.dataset.orderId)
+    if (!Number.isSafeInteger(id)) return
+    const result = await sendPaper({ do: 'cancel', id })
+    setOrderNote(result.filled ? null : (result.reason ?? null))
   }
   return (
     <section
-      aria-label="Paper account: Positions and history"
+      aria-label="Paper account: Positions, Orders and history"
       className={cn(
         'flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel',
         POSITIONS_PLACE,
@@ -180,6 +221,12 @@ export function PositionsPanel() {
             Positions{' '}
             <span ref={attachAccount} className="font-number text-[11px] text-mut">
               <span data-account="count">0</span>
+            </span>
+          </TabsTab>
+          <TabsTab value="orders" className={TAB}>
+            Orders{' '}
+            <span ref={attachAccount} className="font-number text-[11px] text-mut">
+              <span data-account="order-count">0</span>
             </span>
           </TabsTab>
           <TabsTab value="history" className={TAB}>
@@ -240,6 +287,59 @@ export function PositionsPanel() {
               No open Positions. A filled Order opens one.
             </p>
             {note && <p className="m-0 px-3 pb-3 text-[12px] text-down">{note}</p>}
+          </div>
+        </TabsPanel>
+        <TabsPanel
+          value="orders"
+          className="relative min-h-0 flex-1 overflow-auto focus-visible:outline-2 focus-visible:outline-offset-[-2px]"
+        >
+          <div ref={attachAccount}>
+            <table className="font-number w-full min-w-[900px] border-collapse text-[12px] tabular-nums">
+              <caption className="sr-only">Resting limit Orders</caption>
+              <thead>
+                <tr>
+                  <th scope="col" className={cn(HEAD, 'text-left')}>
+                    Market
+                  </th>
+                  <th scope="col" className={HEAD}>
+                    Side
+                  </th>
+                  <th scope="col" className={HEAD}>
+                    Type
+                  </th>
+                  <th scope="col" className={HEAD}>
+                    Size
+                  </th>
+                  <th scope="col" className={HEAD}>
+                    Limit price
+                  </th>
+                  <th scope="col" className={HEAD}>
+                    Away from mid
+                  </th>
+                  <th scope="col" className={HEAD}>
+                    Take-profit / Stop-loss
+                  </th>
+                  <th scope="col" className={HEAD}>
+                    Placed
+                  </th>
+                  <th scope="col" className={HEAD}>
+                    <span className="sr-only">Cancel</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {ORDER_SLOTS.map((slot) => (
+                  <OrderRow key={slot} onCancel={cancel} />
+                ))}
+              </tbody>
+            </table>
+            <p
+              data-account="orders-empty"
+              className="m-0 max-w-[60ch] px-3 py-4 text-[13px] text-mut"
+            >
+              No open Orders. A limit Order rests here until a Trade prints through its price.
+            </p>
+            {orderNote && <p className="m-0 px-3 pb-3 text-[12px] text-down">{orderNote}</p>}
           </div>
         </TabsPanel>
         <TabsPanel value="history" keepMounted className={PANEL}>

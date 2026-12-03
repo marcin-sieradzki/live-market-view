@@ -4,6 +4,7 @@ import {
   type ClosedTrade,
   type Increments,
   type MarketId,
+  type OrderValue,
   type PositionValue,
 } from '../session/protocol.ts'
 import { trading } from './trading-bridge.ts'
@@ -176,6 +177,47 @@ function paintPosition(row: HTMLElement, position: PositionValue | undefined): v
   write(part('sl'), price(position.stopLoss))
 }
 
+const placedFormat = new Intl.DateTimeFormat('en-GB', {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+})
+
+/** How far a limit price is from the Mid price, as a signed share of it. */
+function away(order: OrderValue): string {
+  if (order.mid === null || order.mid === 0) return '—'
+  const basis = Math.round(((order.price - order.mid) * 10_000) / order.mid)
+  const text = (Math.abs(basis) / 100).toFixed(2) + '%'
+  return basis > 0 ? '+' + text : basis < 0 ? '-' + text : text
+}
+
+function paintOrder(row: HTMLElement, order: OrderValue | undefined): void {
+  row.hidden = !order
+  if (!order) return
+  setAttribute(row, 'data-order-id', String(order.id))
+  const steps = incrementsFor(order.market)
+  const part = (name: string) => row.querySelector(`[data-part="${name}"]`)
+  const size = steps ? `${formatUnitsTo(order.size, steps.size, 5)} ${BASE[order.market]}` : '—'
+  const price = steps ? formatUnits(order.price, steps.price) : '—'
+  write(part('market'), order.market)
+  write(part('side'), order.side === 'buy' ? 'Buy' : 'Sell')
+  setAttribute(part('side'), 'data-sign', order.side === 'buy' ? 'up' : 'down')
+  write(part('size'), size)
+  write(part('price'), price)
+  write(part('away'), away(order))
+  const exit = (ticks: number | null) =>
+    ticks === null || !steps ? '—' : formatUnits(ticks, steps.price)
+  write(part('tp'), exit(order.takeProfit))
+  write(part('sl'), exit(order.stopLoss))
+  write(part('placed'), placedFormat.format(order.placedAt))
+  const verb = order.side === 'buy' ? 'buy' : 'sell'
+  setAttribute(
+    part('cancel'),
+    'aria-label',
+    `Cancel the ${verb} limit Order for ${size} at ${price}`,
+  )
+}
+
 /** Writes what changed since the last Frame; cheap when nothing did. */
 export function paintAccount(): void {
   const account = trading.account
@@ -217,6 +259,12 @@ export function paintAccount(): void {
         case 'no-history':
           field.hidden = account.history.length > 0
           break
+        case 'order-count':
+          write(field, String(account.orders.length))
+          break
+        case 'orders-empty':
+          field.hidden = account.orders.length > 0
+          break
         default:
           paintStats(field, account.stats)
       }
@@ -230,5 +278,7 @@ export function paintAccount(): void {
           account.positions.find((p) => p.market === market),
         )
     }
+    const rows = root.querySelectorAll<HTMLElement>('[data-order-slot]')
+    rows.forEach((row, i) => paintOrder(row, account.orders[i]))
   }
 }

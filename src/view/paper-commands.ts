@@ -1,4 +1,10 @@
-import type { ExitsResult, OrderResult, PaperCommand, PaperResult } from '../session/protocol.ts'
+import type {
+  ExitsResult,
+  OrderResult,
+  PaperCommand,
+  PaperResult,
+  Ticket,
+} from '../session/protocol.ts'
 import { trading } from './trading-bridge.ts'
 
 let nextId = 1
@@ -12,9 +18,9 @@ export function abandonPaper(): void {
   waiting.clear()
 }
 
-/** Sends an Order, a close or a Position's exits to the Paper account in the worker (ADR 0017). */
+/** Sends an Order, a cancel, a close or a Position's exits to the Paper account in the worker (ADR 0017). */
 export function sendPaper(command: PaperCommand & { do: 'exits' }): Promise<ExitsResult>
-export function sendPaper(command: PaperCommand & { do: 'order' | 'close' }): Promise<OrderResult>
+export function sendPaper(command: Exclude<PaperCommand, { do: 'exits' }>): Promise<OrderResult>
 export function sendPaper(command: PaperCommand): Promise<PaperResult> {
   const post = trading.post
   if (!post) return Promise.resolve({ filled: false, reason: 'The app is still starting.' })
@@ -33,4 +39,9 @@ export function settlePaper(id: number, result: PaperResult): void {
 /** Back to $10,000 with nothing open; the next Frame update shows it (ADR 0017). */
 export function resetPaper(): void {
   trading.post?.({ type: 'paper-reset' })
+}
+
+/** What the ticket has typed, for the worker to estimate in every Frame update; null to stop. */
+export function sendTicket(ticket: Ticket | null): void {
+  trading.post?.({ type: 'paper-ticket', ticket })
 }

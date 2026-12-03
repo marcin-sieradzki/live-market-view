@@ -152,6 +152,15 @@ describe('the Paper account kept across reloads (ADR 0017)', () => {
 
 describe('the saved format', () => {
   const position = { side: 'long', size: BTC, cost: usd(100), margin: usd(100), leverage: 1 }
+  const order = {
+    id: 1,
+    market: 'BTC-USD',
+    side: 'buy',
+    size: BTC,
+    price: 9900,
+    placedAt: 5,
+    reserved: usd(99.0198),
+  }
 
   it('reads a saved account with fields this version does not know, and keeps them', async () => {
     const storage = memoryStorage({
@@ -160,7 +169,8 @@ describe('the saved format', () => {
       account: {
         balance: usd(9_000),
         positions: { 'BTC-USD': { ...position, takeProfit: 12000 } },
-        orders: [{ id: 1 }],
+        orders: [{ ...order, note: 'from a later release' }],
+        nextOrderId: 2,
       },
       extra: 'from a later release',
     })
@@ -171,7 +181,10 @@ describe('the saved format', () => {
     await desk.saving()
     expect(storage.saved).toMatchObject({
       version: 1,
-      account: { positions: { 'BTC-USD': { takeProfit: 12000 } }, orders: [{ id: 1 }] },
+      account: {
+        positions: { 'BTC-USD': { takeProfit: 12000 } },
+        orders: [{ id: 1, note: 'from a later release' }],
+      },
     })
   })
 
@@ -189,6 +202,14 @@ describe('the saved format', () => {
     [
       'a broken Position',
       { version: 1, savedAt: 5, account: { balance: 1, positions: { 'BTC-USD': { side: 'up' } } } },
+    ],
+    [
+      'a broken resting Order',
+      { version: 1, savedAt: 5, account: { balance: 1, orders: [{ ...order, price: -1 }] } },
+    ],
+    [
+      'an Order id the next one would repeat',
+      { version: 1, savedAt: 5, account: { balance: 1, orders: [order], nextOrderId: 1 } },
     ],
   ])('starts again at $10,000 from %s', async (_, saved) => {
     const desk = await createPaperDesk({ storage: memoryStorage(saved) })
@@ -338,5 +359,37 @@ describe('History and Stats kept across reloads', () => {
       history: [trade],
       stats: { trades: 4, wins: 0, best: null, maxDrawdown: 0 },
     })
+  })
+})
+
+describe('limit Orders kept across reloads (ADR 0017)', () => {
+  it('saves a resting Order, its cancel and a Trade-through Fill', async () => {
+    const storage = memoryStorage()
+    const live = liveBook()
+    const desk = await createPaperDesk({ storage, now: () => 7_000 })
+    const limit = {
+      do: 'limit',
+      market: 'BTC-USD',
+      side: 'buy',
+      price: 9900,
+      size: { usd: usd(99) },
+    } as const
+    expect(desk.trade(limit, live)).toMatchObject({ resting: { id: 1, placedAt: 7_000 } })
+    await desk.saving()
+    const reloaded = await createPaperDesk({ storage })
+    expect(reloaded.value(live).orders).toMatchObject([{ id: 1, price: 9900 }])
+
+    expect(reloaded.trade({ do: 'cancel', id: 1 }, live)).toMatchObject({ cancelled: { id: 1 } })
+    await reloaded.saving()
+    expect(storage.saved).toMatchObject({ account: { orders: [], balance: usd(10_000) } })
+
+    reloaded.trade(limit, live)
+    const writes = storage.writes
+    const through = { ...trade, price: 9899 }
+    applyEvent(live, through)
+    reloaded.apply(through, live)
+    await reloaded.saving()
+    expect(storage.writes).toBeGreaterThan(writes)
+    expect(storage.saved).toMatchObject({ account: { orders: [], nextOrderId: 3 } })
   })
 })

@@ -184,6 +184,7 @@ export function startFrameLoop(
       const { history = trading.account?.history ?? [] } = update.account
       trading.account = { ...update.account, history }
     }
+    if (update.estimate !== undefined) trading.estimate = update.estimate
     for (const market of MARKETS) {
       const change = update.markets[market]
       if (!change) continue
