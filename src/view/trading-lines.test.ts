@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AccountView, Increments, PositionValue } from '../session/protocol.ts'
-import { chartLines, spread } from './trading-lines.ts'
+import type { ChartLayout } from './chart-painter.ts'
+import { chartLines, paintLines, spread, type LineColours } from './trading-lines.ts'
 
 const steps: Increments = { price: '0.01', size: '0.00000001' }
 
@@ -78,5 +79,56 @@ describe('the lines’ tags and axis prices kept apart', () => {
   it('moves overlapping pills apart, and back up from the bottom edge', () => {
     expect(spread([100, 105, 300], 400)).toEqual([100, 121, 300])
     expect(spread([390, 390, 50], 390)).toEqual([369, 390, 50])
+  })
+})
+
+describe('painting the lines (ADR 0012)', () => {
+  /** A 2D context that records each text drawn with the alignment it was drawn under. */
+  function recordingContext(textAlign: CanvasTextAlign) {
+    const texts: { text: string; x: number; align: CanvasTextAlign }[] = []
+    const state = { textAlign }
+    const saved: (typeof state)[] = []
+    const ctx = {
+      ...state,
+      save() {
+        saved.push({ textAlign: ctx.textAlign })
+      },
+      restore() {
+        Object.assign(ctx, saved.pop())
+      },
+      fillText(text: string, x: number) {
+        texts.push({ text, x, align: ctx.textAlign })
+      },
+      measureText: (text: string) => ({ width: text.length * 6 }),
+      setLineDash() {},
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      stroke() {},
+      fill() {},
+      roundRect() {},
+    }
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, texts }
+  }
+  const layout = {
+    width: 800,
+    height: 400,
+    plotW: 720,
+    priceH: 320,
+    plotH: 360,
+    lo: 9_600_000,
+    hi: 9_800_000,
+  } as ChartLayout
+  const colours = {} as LineColours
+
+  it('draws its labels from the left whatever alignment the crosshair left on the canvas', () => {
+    const lines = chartLines(account([long]), 'BTC-USD', steps)
+    const plain = recordingContext('start')
+    paintLines(plain.ctx, layout, lines, steps.price, colours)
+    // The crosshair's time pill sets the alignment to centre and leaves it there.
+    const hovered = recordingContext('center')
+    paintLines(hovered.ctx, layout, lines, steps.price, colours)
+    expect(hovered.texts).toEqual(plain.texts)
+    expect(hovered.texts.every((t) => t.align === 'left')).toBe(true)
   })
 })

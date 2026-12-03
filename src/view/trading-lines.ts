@@ -163,6 +163,8 @@ export function paintLines(
   if (lines.length === 0) return
   ctx.save()
   ctx.lineWidth = 1
+  // Set every time: the crosshair painted last Frame may have left another alignment behind.
+  ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
   ctx.font = `500 11px ${colours.number}`
   // Tags and axis prices are spread so none covers another; the lines stay at their prices.
