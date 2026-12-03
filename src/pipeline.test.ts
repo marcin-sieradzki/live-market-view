@@ -8,6 +8,8 @@ import { connectFixture, fixtureExchange, type Schedule } from './feed/fixture.t
 import { FALLBACK_INCREMENTS } from './feed/increments.ts'
 import { bestAsk, bestBid, topLevels } from './market/book.ts'
 import { applyEvent, createMarketState } from './market/market-state.ts'
+import type { Candle } from './market/market-state.ts'
+import type { FrameUpdate } from './session/frame-update.ts'
 import { createSession } from './session/session.ts'
 
 const runAtOnce: Schedule = (run) => {
@@ -104,5 +106,43 @@ describe('the fixture backfill, from the Exchange API stand-in through the Sessi
     expect(btc.at(-1)).toMatchObject({ start: Date.UTC(2026, 11, 3, 6, 48), close: 5696243 })
     expect(btc[0]?.start).toBe(Date.UTC(2026, 11, 3, 6, 48) - 2999 * 60_000)
     expect(session.takeFrameUpdate()).toBeNull()
+  })
+})
+
+describe('Frame updates during Replay', () => {
+  it('add up to the same Candles, volume included, as live shows for the same events', () => {
+    let now = 0
+    const session = createSession({ now: () => now })
+    const liveCandles = new Map<string, Candle>()
+    const merge = (into: Map<string, Candle>, update: FrameUpdate | null) => {
+      if (update?.reset) into.clear()
+      for (const [interval, candles] of Object.entries(update?.markets['BTC-USD']?.candles ?? {})) {
+        for (const candle of candles) into.set(`${interval} ${candle.start}`, candle)
+      }
+    }
+    let first = 0
+    for (const line of fixture.split('\n')) {
+      const tab = line.indexOf('\t')
+      if (tab < 0) continue
+      now = Number(line.slice(0, tab))
+      first ||= now
+      for (const event of parseMessage(line.slice(tab + 1), now, FALLBACK_INCREMENTS)) {
+        session.receive(event)
+      }
+      if (now - first > 30_000) break
+      merge(liveCandles, session.takeFrameUpdate())
+    }
+    merge(liveCandles, session.takeFrameUpdate())
+    session.command({ do: 'enter' })
+    const replayCandles = new Map<string, Candle>()
+    // Frames 16 ms apart at 5x, until Replay reaches now and goes back to live.
+    for (let frame = 0; frame < 2000; frame += 1) {
+      const update = session.takeFrameUpdate()
+      if (update?.clock?.source === 'live') break
+      merge(replayCandles, update)
+      now += 16
+    }
+    expect(replayCandles.size).toBe(liveCandles.size)
+    expect([...replayCandles.entries()].sort()).toEqual([...liveCandles.entries()].sort())
   })
 })

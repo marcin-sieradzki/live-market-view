@@ -157,12 +157,12 @@ export function ChartPanel() {
           role="img"
           tabIndex={0}
           aria-label={`Candlestick chart of ${market}, ${interval} Candles, with volume. Arrow keys move the crosshair a Candle at a time, Shift for 10; plus and minus zoom; End returns to the latest Candle; Escape clears the crosshair.`}
-          className="absolute inset-0 size-full cursor-crosshair touch-none rounded-b-[10px] outline-acc focus-visible:outline-2 focus-visible:-outline-offset-2"
+          className="absolute top-0 left-0 h-[calc(100%-var(--transport-h,0px))] w-full cursor-crosshair touch-none rounded-b-[10px] outline-acc focus-visible:outline-2 focus-visible:-outline-offset-2"
         />
         <canvas
           ref={attachTopCanvas}
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 size-full"
+          className="pointer-events-none absolute top-0 left-0 h-[calc(100%-var(--transport-h,0px))] w-full"
         />
         <Legend title={`${market} · ${interval}`} />
         {replaying && <TransportBar />}

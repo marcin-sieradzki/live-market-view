@@ -69,9 +69,11 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
     const span = recordingSpan(recording)
     if (!span) return
     const t = now()
-    const playhead = playing ? replay.playhead + (t - movedAt) * speed : replay.playhead
+    // The Frame that reaches now shows the Recording's end; the next one is live.
+    if (playing && replay.playhead >= span.end) return show(null)
+    const moved = playing ? replay.playhead + (t - movedAt) * speed : replay.playhead
+    const playhead = Math.min(moved, span.end)
     movedAt = t
-    if (playing && playhead >= span.end) return show(null)
     // Paused at the start long enough, the window rolls past the Playhead.
     if (playhead < span.start || !replayInWindow(replay, recording)) return seek(playhead)
     playTo(replay, recording, playhead)

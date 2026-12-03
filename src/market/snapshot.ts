@@ -15,8 +15,8 @@ export const SNAPSHOT_LEVELS = 1000
 
 /** One side's nearest Levels, in the Book's own order (worst first, best last). */
 interface SideSnapshot {
-  /** Ticks fit 32 bits: 2^31 cents is over 21 million dollars (ADR 0011). */
-  prices: Int32Array
+  /** Ticks (ADR 0011); not 32 bits, since real Books hold asks at 30,000,000.00 USD. */
+  prices: Float64Array
   sizes: Float64Array
 }
 
@@ -43,7 +43,7 @@ export interface Snapshot {
 
 function saveSide(side: BookSide, levels: number): SideSnapshot {
   const from = Math.max(0, side.prices.length - levels)
-  const prices = Int32Array.from(side.prices.slice(from))
+  const prices = Float64Array.from(side.prices.slice(from))
   const sizes = new Float64Array(prices.length)
   for (let i = 0; i < prices.length; i += 1) sizes[i] = side.sizes.get(prices[i]!)!
   return { prices, sizes }

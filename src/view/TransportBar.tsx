@@ -50,6 +50,23 @@ const START = 'M2 2h2v10H2zM12 2v10L5 7z'
 const PAUSE = 'M2.5 2h3v10h-3zM8.5 2h3v10h-3z'
 const PLAY = 'M3.5 1.5v11l9-5.5z'
 
+/** Room the bar's height plus its margins take, so the chart draws above it (the bar would hide the volume). */
+const BAR_MARGIN = 12
+
+/** Keeps `--transport-h` on the chart area at the bar's height while the bar is shown. */
+function reserveRoom(bar: HTMLDivElement | null) {
+  const area = bar?.parentElement
+  if (!bar || !area) return
+  const observer = new ResizeObserver(() => {
+    area.style.setProperty('--transport-h', `${bar.offsetHeight + BAR_MARGIN}px`)
+  })
+  observer.observe(bar)
+  return () => {
+    observer.disconnect()
+    area.style.removeProperty('--transport-h')
+  }
+}
+
 function useClock() {
   return useSyncExternalStore(replayClock.subscribe, replayClock.get)
 }
@@ -102,9 +119,10 @@ export function TransportBar() {
   const step = (by: number) => () => sendReplay({ do: 'step', by })
   return (
     <div
+      ref={reserveRoom}
       role="group"
       aria-label="Replay controls"
-      className="absolute right-2 bottom-[30px] left-2 md:right-[90px] md:left-3 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-[14px] bg-panel/80 px-2 py-1.5 shadow-[0_0_0_1px_var(--hair),0_8px_24px_rgb(0_0_0/0.25)] backdrop-blur-md"
+      className="absolute right-2 bottom-1.5 left-2 md:right-[90px] md:left-3 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-[14px] bg-panel/80 px-2 py-1.5 shadow-[0_0_0_1px_var(--hair),0_8px_24px_rgb(0_0_0/0.25)] backdrop-blur-md"
     >
       <Button
         aria-label="Go to start"
