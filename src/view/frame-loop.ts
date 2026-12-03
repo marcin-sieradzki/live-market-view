@@ -8,6 +8,7 @@ import {
   type MarketId,
   type ToWorker,
 } from '../session/protocol.ts'
+import { applyBookChange, paintBook } from './book-table.ts'
 import { formatUnits } from './format.ts'
 import { paintPriceLine, readPalette, type Palette } from './price-line.ts'
 import { createPriceSeries, pushPoint, type PriceSeries } from './price-series.ts'
@@ -94,6 +95,7 @@ export function startFrameLoop(feed: FeedChoice) {
       if (change.increments) painted.increments = change.increments
       if (change.lastPrice !== undefined) painted.lastPrice = change.lastPrice
       for (const trade of change.trades) pushPoint(painted.series, trade.time, trade.price)
+      if (change.book) applyBookChange(market, change.book)
     }
     dirty = true
   }
@@ -130,6 +132,7 @@ export function startFrameLoop(feed: FeedChoice) {
         priceLabel.textContent = price
         shownPrice = price
       }
+      paintBook(market, painted.increments, painted.lastPrice)
       if (connectionLabel && connection !== shownConnection) {
         connectionLabel.textContent = connection
         connectionLabel.dataset.state = connection

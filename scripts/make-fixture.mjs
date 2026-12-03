@@ -94,7 +94,7 @@ for (const market of markets) {
 // level2: a snapshot per Market, then about 8 updates a second each, kept either side of the
 // last Trade's price. Real snapshots hold tens of thousands of Levels; 400 a side is enough here.
 const LEVELS = 400
-const lotSize = (lot) => (lot * bookRandom() ** 3 + 0.00001).toFixed(8)
+const lotSize = (lot) => (lot * (0.002 + bookRandom() ** 3)).toFixed(8)
 const level = (side, cents, quantity, time) => ({
   side,
   event_time: iso(time, '000'),

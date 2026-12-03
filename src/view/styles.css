@@ -17,6 +17,8 @@
   --down: #f28b82;
   --grid: #3a3a40;
   --hair: rgba(255, 255, 255, 0.1);
+  --upbar: rgba(76, 195, 138, 0.16);
+  --downbar: rgba(242, 139, 130, 0.16);
 }
 
 :root[data-theme='light'] {
@@ -30,6 +32,8 @@
   --down: #b83a31;
   --grid: #c9c9cd;
   --hair: rgba(20, 20, 22, 0.11);
+  --upbar: rgba(21, 115, 76, 0.12);
+  --downbar: rgba(184, 58, 49, 0.1);
 }
 
 :root {
@@ -85,4 +89,29 @@ body {
   background: var(--tray);
   color: var(--fg);
   font-family: var(--type-text);
+}
+
+/* The Book's depth bars grow from the right; the frame loop writes only --depth, 0 to 1, on each
+   row (ADR 0002). The heading's underline is the live accent, as on the selected tab. */
+.book-asks {
+  --bar: var(--downbar);
+}
+
+.book-bids {
+  --bar: var(--upbar);
+}
+
+.book-row {
+  background: linear-gradient(
+    to left,
+    transparent 6px,
+    var(--bar) 6px,
+    var(--bar) calc(6px + var(--depth, 0) * (100% - 12px)),
+    transparent 0
+  );
+}
+
+.book-heading {
+  background: linear-gradient(90deg, var(--live-1), var(--live-2) 55%, var(--live-3)) bottom / 100%
+    2px no-repeat;
 }

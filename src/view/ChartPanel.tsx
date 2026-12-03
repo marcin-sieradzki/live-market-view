@@ -6,7 +6,7 @@ export function ChartPanel() {
   return (
     <section
       aria-label="Chart"
-      className="relative min-h-0 flex-1 overflow-hidden rounded-[10px] border border-hair bg-panel"
+      className="relative min-h-[420px] flex-1 md:min-h-0 overflow-hidden rounded-[10px] border border-hair bg-panel"
     >
       <canvas
         ref={attachCanvas}
