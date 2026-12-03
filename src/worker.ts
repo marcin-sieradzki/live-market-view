@@ -56,5 +56,8 @@ async function start(feed: FeedChoice) {
 self.onmessage = (message: MessageEvent<ToWorker>) => {
   const data = message.data
   if (data.type === 'start') void start(data.feed)
-  else self.postMessage({ type: 'update', update: session.takeFrameUpdate() } satisfies FromWorker)
+  else {
+    const update = session.takeFrameUpdate(data.wanted)
+    self.postMessage({ type: 'update', update } satisfies FromWorker)
+  }
 }

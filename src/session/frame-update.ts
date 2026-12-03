@@ -13,13 +13,33 @@ import {
   type Increments,
   type MarketId,
   type MarketState,
+  type SessionStats,
   type Trade,
+  depthOf,
+  type Depth,
 } from '../market/market-state.ts'
 import { topLevels, type BookSide } from '../market/book.ts'
 import { tradesSince } from '../market/trade-ring.ts'
 
 /** Levels per side the Book table shows (ADR 0002). */
 export const BOOK_ROWS = 16
+/** Rows of the Trades tab: the most Trades one Frame update carries per Market. */
+export const TRADE_ROWS = 40
+/** Levels per side the depth chart draws (ADR 0010). */
+export const DEPTH_LEVELS = 60
+
+/** The side panel's tabs. */
+export const PANELS = ['book', 'trades', 'depth'] as const
+export type Panel = (typeof PANELS)[number]
+
+/**
+ * What the view shows, named in each pull so the update carries Trades and depth only while a tab
+ * draws them (ADR 0010).
+ */
+export interface Wanted {
+  market: MarketId
+  panel: Panel
+}
 
 /** One row of one side of the Book table, 0 nearest the Spread; size 0 means an empty row. */
 export interface BookRow {
@@ -37,9 +57,16 @@ export interface BookChange {
 export interface MarketChange {
   increments?: Increments
   lastPrice?: number
+  /** Sent whenever a Trade changed them. */
+  stats?: SessionStats
   book?: BookChange
-  /** Trades since the last Frame update, oldest first. */
-  trades: Trade[]
+  /**
+   * Only while the Trades tab is open, for both Markets: the Trades since the last Frame update,
+   * oldest first, at most the newest `TRADE_ROWS`.
+   */
+  trades?: Trade[]
+  /** Only while the Depth tab is open, for its Market, when it changed. */
+  depth?: Depth
   /** Per Interval that changed: the Candles appended since the last Frame plus the forming one. */
   candles?: Partial<Record<Interval, Candle[]>>
 }
@@ -63,11 +90,26 @@ export interface FrameUpdate {
 interface Sent {
   increments: Increments | null
   lastPrice: number | null
+  stats: SessionStats
   tradesSeen: number
+  /** The depth last sent; null when the view must be sent it whole again. */
+  depth: Depth | null
   /** Flat `[price, size, …]` of the rows last sent, per side. */
   bids: number[]
   asks: number[]
 }
+
+function sameStats(a: SessionStats, b: SessionStats): boolean {
+  return a.open === b.open && a.high === b.high && a.low === b.low && a.volume === b.volume
+}
+
+function sameNumbers(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false
+  return true
+}
+
+const BOOK_TAB: Wanted = { market: 'BTC-USD', panel: 'book' }
 
 function emptyRows(): number[] {
   return new Array<number>(BOOK_ROWS * 2).fill(0)
@@ -113,7 +155,9 @@ export function createFrameUpdater() {
     sent[market] = {
       increments: null,
       lastPrice: null,
+      stats: { open: null, high: null, low: null, volume: 0 },
       tradesSeen: 0,
+      depth: null,
       bids: emptyRows(),
       asks: emptyRows(),
     }
@@ -125,7 +169,7 @@ export function createFrameUpdater() {
 
   return {
     /** The change since the previous call, or null when there is none. */
-    take(state: MarketState, received?: FrameStats): FrameUpdate | null {
+    take(state: MarketState, received?: FrameStats, wanted: Wanted = BOOK_TAB): FrameUpdate | null {
       const update: FrameUpdate = { markets: {} }
       let changed = false
       if (received && (received.messages > 0 || received.events > 0)) {
@@ -140,8 +184,37 @@ export function createFrameUpdater() {
       for (const market of MARKETS) {
         const data = state.markets[market]
         const last = sent[market]
-        const change: MarketChange = { trades: tradesSince(data.trades, last.tradesSeen) }
-        let marketChanged = change.trades.length > 0
+        const change: MarketChange = {}
+        let marketChanged = false
+        if (wanted.panel === 'trades') {
+          const from = Math.max(last.tradesSeen, data.trades.total - TRADE_ROWS)
+          const trades = tradesSince(data.trades, from)
+          last.tradesSeen = data.trades.total
+          if (trades.length > 0) {
+            change.trades = trades
+            marketChanged = true
+          }
+        }
+        if (!sameStats(data.stats, last.stats)) {
+          last.stats = { ...data.stats }
+          change.stats = last.stats
+          marketChanged = true
+        }
+        if (wanted.panel === 'depth' && wanted.market === market) {
+          const depth = depthOf(state, market, DEPTH_LEVELS)
+          const before = last.depth
+          if (
+            !before ||
+            !sameNumbers(before.bids, depth.bids) ||
+            !sameNumbers(before.asks, depth.asks)
+          ) {
+            last.depth = depth
+            change.depth = depth
+            marketChanged = true
+          }
+        } else {
+          last.depth = null
+        }
         if (data.increments !== last.increments && data.increments) {
           change.increments = data.increments
           marketChanged = true
@@ -166,7 +239,6 @@ export function createFrameUpdater() {
         if (!marketChanged) continue
         last.increments = data.increments
         last.lastPrice = data.lastPrice
-        last.tradesSeen = data.trades.total
         update.markets[market] = change
         changed = true
       }

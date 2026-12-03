@@ -44,10 +44,10 @@ describe('the fixture Recording, from the Feed through the Session', () => {
     }
     const last = { 'BTC-USD': 0, 'ETH-USD': 0 }
     const pull = () => {
-      const update = session.takeFrameUpdate()
+      const update = session.takeFrameUpdate({ market: 'BTC-USD', panel: 'trades' })
       for (const market of ['BTC-USD', 'ETH-USD'] as const) {
         const change = update?.markets[market]
-        counts[market] += change?.trades.length ?? 0
+        counts[market] += change?.trades?.length ?? 0
         if (change?.lastPrice !== undefined) last[market] = change.lastPrice
         for (const side of ['bids', 'asks'] as const) {
           for (const r of change?.book?.[side] ?? []) rows[market][side][r.row] = [r.price, r.size]
