@@ -3,7 +3,7 @@ import { attachAccount } from './account-panel.ts'
 import { cn } from './cn.ts'
 
 export const HEAD =
-  'px-3 pt-1.5 pb-1 text-right text-[10.5px] font-normal tracking-[0.07em] text-mut uppercase'
+  'px-3 pt-1.5 pb-1 text-right text-[10.5px] font-normal tracking-[0.07em] whitespace-nowrap text-mut uppercase'
 export const CELL = 'px-3 text-right whitespace-nowrap'
 export const SIGNED = 'data-[sign=up]:text-up data-[sign=down]:text-down'
 
@@ -26,8 +26,8 @@ const COLUMNS = [
  */
 export function HistoryTable() {
   return (
-    <div ref={attachAccount}>
-      <table className="font-number w-full min-w-[820px] border-collapse text-[12px] tabular-nums">
+    <div ref={attachAccount} className="fit-rows">
+      <table className="font-number w-full border-collapse text-[12px] tabular-nums">
         <caption className="sr-only">Closed trades, newest first</caption>
         <thead>
           <tr>
@@ -45,14 +45,14 @@ export function HistoryTable() {
           {ROWS.map((i) => (
             <tr key={i} data-history-row hidden className="h-8 shadow-[inset_0_1px_0_var(--hair)]">
               <th scope="row" data-part="market" className={cn(CELL, 'text-left font-semibold')} />
-              <td data-part="side" className={cn(CELL, SIGNED)} />
-              <td data-part="size" className={CELL} />
-              <td data-part="entry" className={CELL} />
-              <td data-part="exit" className={CELL} />
-              <td data-part="fees" className={CELL} />
-              <td data-part="pnl" className={cn(CELL, SIGNED)} />
-              <td data-part="reason" className={CELL} />
-              <td data-part="time" className={cn(CELL, 'text-mut')} />
+              <td data-part="side" data-cell="lead" className={cn(CELL, SIGNED)} />
+              <td data-part="size" data-label="Size" className={CELL} />
+              <td data-part="entry" data-label="Entry" className={CELL} />
+              <td data-part="exit" data-label="Exit" className={CELL} />
+              <td data-part="fees" data-label="Fees" className={CELL} />
+              <td data-part="pnl" data-label="P&L after fees" className={cn(CELL, SIGNED)} />
+              <td data-part="reason" data-label="Closed by" className={CELL} />
+              <td data-part="time" data-label="Time" className={cn(CELL, 'text-mut')} />
             </tr>
           ))}
         </tbody>

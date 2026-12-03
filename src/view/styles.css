@@ -177,6 +177,88 @@ body {
   background-image: linear-gradient(var(--mut), var(--mut));
 }
 
+/* The Paper account panel's tables (layout T2): a table where it fits, and narrower (a phone, the
+   widths below lg, and lg itself until the panel is wide) each row a card, so its Edit, Close or
+   Cancel never scrolls out of view. A card's first line holds the row header, the `lead` cell and
+   the `actions` cell; the other cells follow, n to a line, each under its `data-label`. */
+.fit-rows {
+  container-type: inline-size;
+}
+
+@container (width < 61rem) {
+  .fit-rows table,
+  .fit-rows tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .fit-rows thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .fit-rows tbody tr {
+    --n: 3;
+    --gap: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px var(--gap);
+    height: auto;
+    padding: 8px 12px 10px;
+  }
+
+  .fit-rows tbody tr::after {
+    content: '';
+    order: 1;
+    flex-basis: 100%;
+    height: 0;
+  }
+
+  .fit-rows tbody tr > * {
+    padding: 0;
+    text-align: start;
+  }
+
+  .fit-rows tbody tr > [data-cell='actions'] {
+    margin-inline-start: auto;
+  }
+
+  .fit-rows tbody tr > td:not([data-cell]) {
+    order: 2;
+    flex: 0 0 calc((100% - (var(--n) - 1) * var(--gap)) / var(--n));
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .fit-rows td[data-label]::before {
+    content: attr(data-label) / '';
+    display: block;
+    margin-bottom: 1px;
+    font-size: 10px;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--mut);
+  }
+}
+
+@container (36rem <= width < 50rem) {
+  .fit-rows tbody tr {
+    --n: 4;
+  }
+}
+
+@container (50rem <= width < 61rem) {
+  .fit-rows tbody tr {
+    --n: 7;
+  }
+}
+
 /* Design D's motion is all off under reduced motion: the frame loop stops writing the flash and
    the tint, and nothing here (or in ui-sdk) animates. */
 @media (prefers-reduced-motion: reduce) {

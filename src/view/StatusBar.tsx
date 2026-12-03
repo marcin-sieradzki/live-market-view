@@ -32,7 +32,7 @@ export function StatusBar() {
   return (
     <footer
       aria-label="Performance"
-      className="font-number sticky bottom-0 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 bg-tray px-2.5 pt-0.5 pb-1 text-[11.5px] text-fg tabular-nums lg:static"
+      className="font-number flex flex-wrap items-center gap-x-4 gap-y-1 bg-tray px-2.5 pt-0.5 pb-1 text-[11.5px] text-fg tabular-nums"
     >
       <span
         ref={attachModeText}

@@ -84,7 +84,7 @@ export function announce(lines: string[]): void {
 }
 
 /** True when a key press belongs to a text field rather than to the app's shortcuts. */
-function typing(target: EventTarget | null): boolean {
+export function typing(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
     (target.isContentEditable || target.matches('input:not([type=range]), textarea, select'))

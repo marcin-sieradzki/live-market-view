@@ -12,7 +12,7 @@ import { trading } from './trading-bridge.ts'
 import { POSITIONS_PLACE } from './trading-frames.ts'
 
 const HEAD =
-  'px-3 pt-1.5 pb-1 text-right text-[10.5px] font-normal tracking-[0.07em] text-mut uppercase'
+  'px-3 pt-1.5 pb-1 text-right text-[10.5px] font-normal tracking-[0.07em] whitespace-nowrap text-mut uppercase'
 const CELL = 'px-3 text-right whitespace-nowrap'
 const SIGNED = 'data-[sign=up]:text-up data-[sign=down]:text-down'
 const TAB =
@@ -48,28 +48,28 @@ function PositionRow({
           prices paused
         </span>
       </th>
-      <td className={CELL}>
+      <td data-cell="lead" className={CELL}>
         <span data-part="side" className={SIGNED} />{' '}
         <span data-part="leverage" className="text-mut" />
       </td>
-      <td data-part="size" className={CELL} />
-      <td data-part="entry" className={CELL} />
-      <td data-part="mid" className={CELL} />
-      <td data-part="pnl" className={cn(CELL, SIGNED)} />
-      <td data-part="margin" className={CELL} />
-      <td data-part="liquidation" className={cn(CELL, 'text-warn')} />
-      <td className={CELL}>
+      <td data-part="size" data-label="Size" className={CELL} />
+      <td data-part="entry" data-label="Entry" className={CELL} />
+      <td data-part="mid" data-label="Mid price" className={CELL} />
+      <td data-part="pnl" data-label="Unrealised P&L" className={cn(CELL, SIGNED)} />
+      <td data-part="margin" data-label="Margin" className={CELL} />
+      <td data-part="liquidation" data-label="Liquidation" className={cn(CELL, 'text-warn')} />
+      <td data-label="Take-profit / Stop-loss" className={CELL}>
         <span data-part="tp" className="text-up" /> <span className="text-mut">/</span>{' '}
-        <span data-part="sl" className="text-down" />{' '}
+        <span data-part="sl" className="text-down" />
+      </td>
+      <td data-cell="actions" className={CELL}>
         <Button
           onClick={() => onEdit(market)}
           aria-label={`Edit the ${market} Take-profit and Stop-loss`}
-          className={cn(MINI, 'ms-1.5')}
+          className={cn(MINI, 'me-1.5')}
         >
           Edit
         </Button>
-      </td>
-      <td className={cn(CELL, 'w-[72px]')}>
         <Button
           onClick={() => onClose(market)}
           aria-label={`Close the ${market} Position at market`}
@@ -92,17 +92,19 @@ function OrderRow({ onCancel }: { onCancel(row: HTMLElement | null): void }) {
   return (
     <tr data-order-slot hidden className="h-8 shadow-[inset_0_1px_0_var(--hair)]">
       <th scope="row" data-part="market" className={cn(CELL, 'text-left font-semibold')} />
-      <td data-part="side" className={cn(CELL, SIGNED)} />
-      <td className={CELL}>Limit</td>
-      <td data-part="size" className={CELL} />
-      <td data-part="price" className={CELL} />
-      <td data-part="away" className={CELL} />
-      <td className={CELL}>
+      <td data-part="side" data-cell="lead" className={cn(CELL, SIGNED)} />
+      <td data-cell="lead" className={CELL}>
+        Limit
+      </td>
+      <td data-part="size" data-label="Size" className={CELL} />
+      <td data-part="price" data-label="Limit price" className={CELL} />
+      <td data-part="away" data-label="Away from mid" className={CELL} />
+      <td data-label="Take-profit / Stop-loss" className={CELL}>
         <span data-part="tp" className="text-up" /> <span className="text-mut">/</span>{' '}
         <span data-part="sl" className="text-down" />
       </td>
-      <td data-part="placed" className={cn(CELL, 'text-mut')} />
-      <td className={cn(CELL, 'w-[80px]')}>
+      <td data-part="placed" data-label="Placed" className={cn(CELL, 'text-mut')} />
+      <td data-cell="actions" className={cn(CELL, 'w-[80px]')}>
         <Button
           data-part="cancel"
           onClick={(event) => onCancel(event.currentTarget.closest('tr'))}
@@ -215,6 +217,7 @@ export function PositionsPanel() {
   return (
     <section
       aria-label="Paper account: Positions, Orders and history"
+      data-paper-panel=""
       className={cn(
         'flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel',
         POSITIONS_PLACE,
@@ -247,9 +250,10 @@ export function PositionsPanel() {
             Stats
           </TabsTab>
         </TabsList>
-        <TabsPanel value="positions" keepMounted className={PANEL}>
-          <div ref={attachAccount}>
-            <table className="font-number w-full min-w-[980px] border-collapse text-[12px] tabular-nums">
+        {/* Each panel scrolls, so each takes focus even when its rows' buttons are hidden (axe). */}
+        <TabsPanel value="positions" keepMounted tabIndex={0} className={PANEL}>
+          <div ref={attachAccount} className="fit-rows">
+            <table className="font-number w-full border-collapse text-[12px] tabular-nums">
               <caption className="sr-only">Open Positions, valued at the Mid price</caption>
               <thead>
                 <tr>
@@ -275,10 +279,13 @@ export function PositionsPanel() {
                     Margin
                   </th>
                   <th scope="col" className={HEAD}>
-                    Liquidation Take-profit / Stop-loss
+                    Liquidation
                   </th>
                   <th scope="col" className={HEAD}>
-                    <span className="sr-only">Close</span>
+                    Take-profit / Stop-loss
+                  </th>
+                  <th scope="col" className={HEAD}>
+                    <span className="sr-only">Edit or close</span>
                   </th>
                 </tr>
               </thead>
@@ -297,12 +304,9 @@ export function PositionsPanel() {
             {note && <p className="m-0 px-3 pb-3 text-[12px] text-down">{note}</p>}
           </div>
         </TabsPanel>
-        <TabsPanel
-          value="orders"
-          className="relative min-h-0 flex-1 overflow-auto focus-visible:outline-2 focus-visible:outline-offset-[-2px]"
-        >
-          <div ref={attachAccount}>
-            <table className="font-number w-full min-w-[900px] border-collapse text-[12px] tabular-nums">
+        <TabsPanel value="orders" keepMounted tabIndex={0} className={PANEL}>
+          <div ref={attachAccount} className="fit-rows">
+            <table className="font-number w-full border-collapse text-[12px] tabular-nums">
               <caption className="sr-only">Resting limit Orders</caption>
               <thead>
                 <tr>

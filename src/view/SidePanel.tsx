@@ -4,6 +4,7 @@ import { BookTable } from './BookTable.tsx'
 import { cn } from './cn.ts'
 import { attachDepthCanvas, attachDepthSummary } from './depth-chart.ts'
 import { attachTradesTable } from './trades-table.ts'
+import { SIDE_PLACE } from './trading-frames.ts'
 import { useUi } from './ui-store.ts'
 
 const LABELS: Record<Panel, string> = { book: 'Order book', trades: 'Trades', depth: 'Depth' }
@@ -85,7 +86,10 @@ export function SidePanel() {
     <section
       data-book-panel=""
       data-stale="false"
-      className="group/side flex min-h-[480px] shrink-0 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel lg:min-h-0"
+      className={cn(
+        'group/side flex min-h-[480px] shrink-0 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel lg:min-h-0',
+        SIDE_PLACE,
+      )}
     >
       <Tabs
         value={panel}

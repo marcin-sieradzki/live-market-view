@@ -66,6 +66,24 @@ for (const theme of ['light', 'dark']) {
   )
   failures.push(...(await audit(page, `${theme}, Stale Book`)))
   await page.close()
+
+  // A phone (ticket #28): a Position open, as a card under the chart, and the ticket sheet open.
+  const phone = await browser.newPage({
+    viewport: { width: 360, height: 740 },
+    deviceScaleFactor: 1,
+    colorScheme: theme,
+  })
+  await phone.goto(`${base}?feed=fixture`)
+  await phone.waitForSelector('[data-trade-bar] button')
+  await phone.waitForTimeout(1500)
+  await phone.locator('[data-trade-bar]').getByRole('button', { name: /^Buy/ }).click()
+  await phone.getByLabel('Size', { exact: true }).fill('250')
+  await phone.getByLabel('Size', { exact: true }).press('Enter')
+  await phone.waitForSelector('[data-position]:not([hidden])', { state: 'attached' })
+  failures.push(...(await audit(phone, `${theme}, phone, ticket sheet`)))
+  await phone.keyboard.press('Escape')
+  failures.push(...(await audit(phone, `${theme}, phone, Position`)))
+  await phone.close()
 }
 
 await browser.close()
