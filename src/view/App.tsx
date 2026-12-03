@@ -7,9 +7,11 @@ import { TopBar } from './TopBar.tsx'
 
 export function App() {
   return (
-    <div className="flex h-full flex-col gap-1.5 p-1.5">
+    // At phone width the page scrolls, chart above side panel, and the status bar stays at the
+    // bottom; from md up everything fits the window side by side.
+    <div className="flex min-h-full flex-col gap-1.5 p-1.5 md:h-full">
       <TopBar />
-      <main className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto md:flex-row md:overflow-visible">
+      <main className="flex flex-1 flex-col gap-1.5 md:min-h-0 md:flex-row">
         <PanelBoundary panel="chart" label="Chart" className="min-h-[420px] flex-1 md:min-h-0">
           <ChartPanel />
         </PanelBoundary>

@@ -27,6 +27,20 @@ Node 22.
 
 Code sits in four layers under `src/`: `feed` (the Coinbase adapter), `market` (pure market state), `session` and `view`; `src/worker.ts` runs the first three in a Web Worker.
 
+## Phone
+
+Below the `md` breakpoint (768 px) the page scrolls: the top bar and the chart toolbar wrap, the chart sits above the side panel, and the status bar stays at the bottom of the screen. One finger pans the chart and two fingers pinch-zoom it around their midpoint; nothing scrolls sideways at 360 px.
+
+Frame times in Playwright's Pixel 7 emulation with the CPU slowed 6x, on the recorded Feed, 15 s for each row:
+
+| While          | FPS                            | Frame p50 | Frame p95 | Longest | Frames over 25 ms | Script per Frame |
+| -------------- | ------------------------------ | --------- | --------- | ------- | ----------------- | ---------------- |
+| At Latest      | to be measured on Marcin's Mac |           |           |         |                   |                  |
+| One-finger pan | to be measured on Marcin's Mac |           |           |         |                   |                  |
+| Pinch          | to be measured on Marcin's Mac |           |           |         |                   |                  |
+
+To measure them: `npx playwright install chromium` once, then `npm run build && npm run perf:phone` (`scripts/phone-frames.mjs`; it serves `dist/` itself and prints this table). `THROTTLE` and `MEASURE_SECONDS` change the slowdown and the time per row.
+
 ## Measurements
 
 What was measured, what was slow, what was fixed, with before and after numbers: to come.

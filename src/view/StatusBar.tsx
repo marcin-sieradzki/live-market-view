@@ -31,7 +31,7 @@ export function StatusBar() {
   return (
     <footer
       aria-label="Performance"
-      className="font-number flex flex-wrap items-center gap-x-5 gap-y-1 px-2.5 pt-0.5 pb-1 text-[11.5px] text-fg tabular-nums"
+      className="font-number sticky bottom-0 z-10 flex flex-wrap items-center gap-x-5 gap-y-1 bg-tray px-2.5 pt-0.5 pb-1 text-[11.5px] text-fg tabular-nums md:static"
     >
       {/* Only live exists until Replay lands; the mode will come from the replay controls. */}
       <span className="inline-flex items-center gap-[7px] font-medium">
