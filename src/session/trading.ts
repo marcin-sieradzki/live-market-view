@@ -1,7 +1,10 @@
 import type { MarketState } from '../market/market-state.ts'
 import {
+  applyMarketEvent,
+  cancelOrder,
   closePosition,
   createPaperAccount,
+  placeLimitOrder,
   placeMarketOrder,
   valueAccount,
 } from '../market/paper-account.ts'
@@ -15,10 +18,24 @@ import type { PaperCommand, PaperDesk } from './session.ts'
 export function createPaperDesk(): PaperDesk {
   const account = createPaperAccount()
   return {
-    trade(command: PaperCommand, live: MarketState) {
-      if (command.do === 'close') return closePosition(account, live, command.market)
-      const { market, side, size } = command
-      return placeMarketOrder(account, live, { market, side, size })
+    trade(command: PaperCommand, live: MarketState, at: number) {
+      switch (command.do) {
+        case 'close':
+          return closePosition(account, live, command.market)
+        case 'cancel':
+          return cancelOrder(account, live, command.id)
+        case 'limit': {
+          const { market, side, size, price } = command
+          return placeLimitOrder(account, live, { market, side, size, price }, at)
+        }
+        case 'order': {
+          const { market, side, size } = command
+          return placeMarketOrder(account, live, { market, side, size })
+        }
+      }
+    },
+    receive(event, live) {
+      applyMarketEvent(account, live, event)
     },
     value: (live) => valueAccount(account, live),
   }

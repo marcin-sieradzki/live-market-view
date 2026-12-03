@@ -5,11 +5,17 @@ import {
   SegmentedControlItem,
 } from '@ui-sdk/react/segmented-control'
 import { useId, useState, type FormEvent } from 'react'
-import { MIN_ORDER, type MarketId, type OrderResult, type OrderSide } from '../session/protocol.ts'
+import {
+  MIN_ORDER,
+  type MarketId,
+  type OrderResult,
+  type OrderSide,
+  type OrderValue,
+} from '../session/protocol.ts'
 import { attachAccount, incrementsFor } from './account-panel.ts'
 import { cn } from './cn.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
-import { formatMoney, parseMoney } from './money.ts'
+import { formatMoney, parseMoney, parsePrice } from './money.ts'
 import { sendPaper } from './paper-commands.ts'
 import { TICKET_PLACE } from './trading-frames.ts'
 import { useUi } from './ui-store.ts'
@@ -18,23 +24,49 @@ const BASE: Record<MarketId, string> = { 'BTC-USD': 'BTC', 'ETH-USD': 'ETH' }
 const LABEL = 'font-number text-[10px] tracking-[0.12em] text-mut uppercase'
 const SIGNED = 'data-[sign=up]:text-up data-[sign=down]:text-down'
 
+type OrderType = 'market' | 'limit'
+
 function isSide(value: string | null): value is OrderSide {
   return value === 'buy' || value === 'sell'
 }
 
-/** What the person reads after placing: the Fill, or why nothing happened. */
+function isType(value: string | null): value is OrderType {
+  return value === 'market' || value === 'limit'
+}
+
+const SEG_ITEM = 'h-7 text-[12.5px] font-medium text-mut data-checked:text-fg'
+const INPUT =
+  'font-number h-[34px] w-full min-w-0 rounded-[9px] border-0 bg-raise ps-2.5 pe-12 text-[13px] text-fg shadow-[inset_0_0_0_1px_var(--hair)] placeholder:text-mut'
+const SUFFIX =
+  'font-number pointer-events-none absolute end-2.5 top-0 flex h-[34px] items-center text-[11.5px] text-mut'
+
+/** What the person reads after placing: the Fill, the resting Order, or why nothing happened. */
 function describe(result: OrderResult): { text: string; kind: 'done' | 'block' } {
-  if (!result.filled) return { text: result.reason, kind: 'block' }
+  if (result.filled === false) {
+    if (result.reason !== undefined) return { text: result.reason, kind: 'block' }
+    const order = 'resting' in result ? result.resting : result.cancelled
+    const verb = order.side === 'buy' ? 'Buy' : 'Sell'
+    const where = 'resting' in result ? 'rests in Orders' : 'cancelled'
+    return { text: `${verb} ${restingText(order)} ${where}.`, kind: 'done' }
+  }
   const steps = incrementsFor(result.market)
   const verb = result.side === 'buy' ? 'Bought' : 'Sold'
   if (!steps) return { text: `${verb} for ${formatMoney(result.notional)}.`, kind: 'done' }
   const size = formatUnitsTo(result.size, steps.size, 5)
   const price = formatUnits(result.price, steps.price)
   const levels = result.levels === 1 ? '1 Level' : `${result.levels} Levels`
-  return {
-    text: `${verb} ${size} ${BASE[result.market]} at ${price} across ${levels}, fee ${formatMoney(result.fee)}.`,
-    kind: 'done',
-  }
+  let text = `${verb} ${size} ${BASE[result.market]} at ${price} across ${levels}, fee ${formatMoney(result.fee)}.`
+  if (result.resting) text += ` The other ${restingText(result.resting)} rests in Orders.`
+  if (result.unrested) text += ` ${result.unrested}`
+  return { text, kind: 'done' }
+}
+
+/** "0.01 BTC at 99.00" for a resting Order. */
+function restingText(order: OrderValue): string {
+  const steps = incrementsFor(order.market)
+  if (!steps) return 'Order'
+  const size = formatUnitsTo(order.size, steps.size, 5)
+  return `${size} ${BASE[order.market]} at ${formatUnits(order.price, steps.price)}`
 }
 
 /** The Paper account at the top of the ticket column (layout T2); the frame loop writes it. */
@@ -72,15 +104,18 @@ function AccountHeader() {
   )
 }
 
-/** A minimal market Order ticket: side and size in USD; inputs are UI state (ADR 0016). */
+/** The Order ticket: side, market or limit, size in USD; inputs are UI state (ADR 0016). */
 function Ticket() {
   const market = useUi((s) => s.market)
   const [side, setSide] = useState<OrderSide>('buy')
+  const [type, setType] = useState<OrderType>('market')
   const [size, setSize] = useState('')
+  const [limit, setLimit] = useState('')
   const [note, setNote] = useState<{ text: string; kind: 'done' | 'block' } | null>(null)
   const [placing, setPlacing] = useState(false)
   const base = BASE[market]
   const sizeId = useId()
+  const priceId = useId()
 
   const place = async (event: FormEvent) => {
     event.preventDefault()
@@ -94,8 +129,23 @@ function Ticket() {
       setNote({ text: 'An Order must be at least $10.', kind: 'block' })
       return
     }
+    let price = 0
+    if (type === 'limit') {
+      const steps = incrementsFor(market)
+      const parsed = steps ? parsePrice(limit, steps.price) : null
+      if (parsed === null || parsed <= 0) {
+        const step = steps ? ` in steps of ${steps.price}` : ''
+        setNote({ text: `Type a limit price in USD${step}.`, kind: 'block' })
+        return
+      }
+      price = parsed
+    }
     setPlacing(true)
-    const result = await sendPaper({ do: 'order', market, side, size: { usd } })
+    const result = await sendPaper(
+      type === 'limit'
+        ? { do: 'limit', market, side, price, size: { usd } }
+        : { do: 'order', market, side, size: { usd } },
+    )
     setPlacing(false)
     setNote(describe(result))
   }
@@ -104,7 +154,7 @@ function Ticket() {
     <form
       onSubmit={place}
       className="flex flex-col gap-2.5 p-3"
-      aria-label={`${base} market Order`}
+      aria-label={`${base} ${type} Order`}
     >
       <SegmentedControl
         aria-label="Side"
@@ -130,6 +180,22 @@ function Ticket() {
           Sell / Short
         </SegmentedControlItem>
       </SegmentedControl>
+      <SegmentedControl
+        aria-label="Order type"
+        value={type}
+        onValueChange={(value) => {
+          if (isType(value)) setType(value)
+        }}
+        className="grid w-[150px] grid-cols-2 rounded-[9px] border-hair bg-raise p-[2px]"
+      >
+        <SegmentedControlIndicator className="rounded-[7px] border-0 bg-panel shadow-[0_0_0_1px_var(--hair)]" />
+        <SegmentedControlItem value="market" className={SEG_ITEM}>
+          Market
+        </SegmentedControlItem>
+        <SegmentedControlItem value="limit" className={SEG_ITEM}>
+          Limit
+        </SegmentedControlItem>
+      </SegmentedControl>
       <div className="flex flex-col gap-1">
         <label htmlFor={sizeId} className={LABEL}>
           Size
@@ -142,15 +208,34 @@ function Ticket() {
             inputMode="decimal"
             autoComplete="off"
             placeholder="1,000"
-            className="font-number h-[34px] w-full min-w-0 rounded-[9px] border-0 bg-raise ps-2.5 pe-12 text-[13px] text-fg shadow-[inset_0_0_0_1px_var(--hair)] placeholder:text-mut"
+            className={INPUT}
           />
-          <span className="font-number pointer-events-none absolute end-2.5 top-0 flex h-[34px] items-center text-[11.5px] text-mut">
-            USD
-          </span>
+          <span className={SUFFIX}>USD</span>
         </div>
       </div>
+      {type === 'limit' && (
+        <div className="flex flex-col gap-1">
+          <label htmlFor={priceId} className={LABEL}>
+            Limit price
+          </label>
+          <div className="relative flex">
+            <input
+              id={priceId}
+              value={limit}
+              onChange={(event) => setLimit(event.target.value)}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="Price"
+              className={INPUT}
+            />
+            <span className={SUFFIX}>USD</span>
+          </div>
+        </div>
+      )}
       <p className="m-0 text-[12px] leading-[1.35] text-mut">
-        Fills at once against the live Book, Level by Level, at 1x. Fee 0.05%.
+        {type === 'market'
+          ? 'Fills at once against the live Book, Level by Level, at 1x. Fee 0.05%.'
+          : 'Rests until a real Trade prints through its price, then fills at it. Fee 0.02%; a price that crosses the Book fills at once at 0.05%.'}
       </p>
       <Button
         type="submit"

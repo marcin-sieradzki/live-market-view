@@ -181,7 +181,12 @@ function candleChange(series: CandleSeries, sent: CandlesSent): Candle[] | null 
 function sameAccount(a: AccountValue, b: AccountValue | null): boolean {
   if (!b || a.balance !== b.balance || a.equity !== b.equity || a.unrealised !== b.unrealised)
     return false
-  if (a.positions.length !== b.positions.length) return false
+  if (a.positions.length !== b.positions.length || a.orders.length !== b.orders.length) return false
+  const sameOrders = a.orders.every((o, i) => {
+    const q = b.orders[i]!
+    return o.id === q.id && o.size === q.size && o.price === q.price && o.mid === q.mid
+  })
+  if (!sameOrders) return false
   return a.positions.every((p, i) => {
     const q = b.positions[i]!
     return (

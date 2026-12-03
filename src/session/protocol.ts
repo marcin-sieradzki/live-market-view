@@ -28,11 +28,12 @@ export type {
 } from './frame-update.ts'
 export { REPLAY_SPEEDS } from './session.ts'
 export type { PaperCommand } from './session.ts'
-export { MIN_ORDER } from '../market/paper-account.ts'
+export { MAX_ORDERS, MIN_ORDER } from '../market/paper-account.ts'
 export type {
   AccountValue,
   OrderResult,
   OrderSide,
+  OrderValue,
   PositionValue,
 } from '../market/paper-account.ts'
 export { RECORDING_FILE_EXTENSION } from './recording-file.ts'

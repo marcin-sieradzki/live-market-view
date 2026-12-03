@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { applyEvent, createMarketState, type MarketEvent } from '../market/market-state.ts'
 import { createFrameUpdater, type Wanted } from './frame-update.ts'
-import { createPaperAccount, placeMarketOrder, valueAccount } from '../market/paper-account.ts'
+import {
+  cancelOrder,
+  createPaperAccount,
+  placeLimitOrder,
+  placeMarketOrder,
+  valueAccount,
+} from '../market/paper-account.ts'
 
 let seq = 0
 function trade(market: 'BTC-USD' | 'ETH-USD', price: number, time: number): MarketEvent {
@@ -336,6 +342,7 @@ describe('the Frame update, with the Paper account (ADR 0017)', () => {
       equity: 10_000_000_000,
       unrealised: 0,
       positions: [],
+      orders: [],
     })
     expect(updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))).toBeNull()
 
@@ -352,5 +359,34 @@ describe('the Frame update, with the Paper account (ADR 0017)', () => {
     expect(
       updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))?.account,
     ).toBeUndefined()
+  })
+
+  it('carries the account when a limit Order rests or is cancelled', () => {
+    const state = createMarketState()
+    applyEvent(state, {
+      kind: 'increments',
+      receivedAt: 0,
+      market: 'BTC-USD',
+      increments: { price: '0.01', size: '0.00000001' },
+    })
+    applyEvent(state, book('BTC-USD', true, [9999, 100_000_000], [10000, 100_000_000]))
+    const account = createPaperAccount()
+    const updater = createFrameUpdater()
+    updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))
+    const order = {
+      market: 'BTC-USD',
+      side: 'buy',
+      price: 9900,
+      size: { usd: 99_000_000 },
+    } as const
+    placeLimitOrder(account, state, order, 0)
+    expect(
+      updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))?.account?.orders,
+    ).toMatchObject([{ id: 1, price: 9900 }])
+    expect(updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))).toBeNull()
+    cancelOrder(account, state, 1)
+    expect(
+      updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))?.account?.orders,
+    ).toEqual([])
   })
 })

@@ -215,3 +215,42 @@ describe('a Recording file in the Session', () => {
     expect(update?.markets['BTC-USD']?.lastPrice).toBe(4242)
   })
 })
+
+describe('the Session’s Paper account (ADR 0017)', () => {
+  it('fills a resting limit Order when a live Trade prints through its price', async () => {
+    const { createPaperDesk } = await import('./trading.ts')
+    const session = createSession({ now: () => T0 })
+    session.receive({
+      kind: 'increments',
+      receivedAt: T0,
+      market: 'BTC-USD',
+      increments: { price: '0.01', size: '0.00000001' },
+    })
+    session.receive({
+      kind: 'book',
+      seq: 1,
+      receivedAt: T0,
+      market: 'BTC-USD',
+      snapshot: true,
+      bids: [9999, 100_000_000],
+      asks: [10000, 100_000_000],
+    })
+    session.attachPaper(createPaperDesk())
+    const placed = session.trade({
+      do: 'limit',
+      market: 'BTC-USD',
+      side: 'buy',
+      price: 9900,
+      size: { usd: 99_000_000 },
+    })
+    expect(placed).toMatchObject({ filled: false, resting: { id: 1, placedAt: T0 } })
+    expect(session.takeFrameUpdate()?.account?.orders).toHaveLength(1)
+
+    session.receive(tradeAt(T0 + 1, 9900))
+    expect(session.takeFrameUpdate()?.account?.orders).toBeUndefined()
+    session.receive(tradeAt(T0 + 2, 9899))
+    const account = session.takeFrameUpdate()?.account
+    expect(account?.orders).toEqual([])
+    expect(account?.positions).toMatchObject([{ side: 'long', entry: 9900 }])
+  })
+})

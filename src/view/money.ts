@@ -20,3 +20,24 @@ export function parseMoney(text: string): number | null {
   const [whole = '0', fraction = ''] = plain.split('.')
   return Number(whole + fraction.padEnd(6, '0'))
 }
+
+const TYPED_PRICE = /^\d{1,12}(\.\d{0,12})?$/
+
+/**
+ * A typed price ("101,250.50") as ticks of `increment` (ADR 0011), never through a float; null
+ * when it is not a number or not a whole number of ticks.
+ */
+export function parsePrice(text: string, increment: string): number | null {
+  const plain = text.trim().replace(/[$,\s]/g, '')
+  if (!TYPED_PRICE.test(plain)) return null
+  const [whole = '0', fraction = ''] = plain.split('.')
+  const dot = increment.indexOf('.')
+  const places = dot === -1 ? 0 : increment.length - dot - 1
+  const extra = fraction.replace(/0+$/, '')
+  if (extra.length > places) return null
+  const scaled = BigInt(whole + extra.padEnd(places, '0'))
+  const step = BigInt(increment.replace('.', ''))
+  if (step <= 0n || scaled % step !== 0n) return null
+  const ticks = scaled / step
+  return ticks > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(ticks)
+}

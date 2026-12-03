@@ -5,7 +5,7 @@ import {
   type MarketId,
   type MarketState,
 } from '../market/market-state.ts'
-import type { AccountValue, MarketOrder, OrderResult } from '../market/paper-account.ts'
+import type { AccountValue, LimitOrder, MarketOrder, OrderResult } from '../market/paper-account.ts'
 import {
   createFrameUpdater,
   type FrameUpdate,
@@ -38,14 +38,21 @@ export type ReplayCommand =
   | { do: 'live' }
 
 /** What the ticket and the Positions tab ask of the Paper account (ADR 0017). */
-export type PaperCommand = ({ do: 'order' } & MarketOrder) | { do: 'close'; market: MarketId }
+export type PaperCommand =
+  | ({ do: 'order' } & MarketOrder)
+  | ({ do: 'limit' } & LimitOrder)
+  | { do: 'cancel'; id: number }
+  | { do: 'close'; market: MarketId }
 
 /**
  * The Paper account and what it answers, loaded in the worker's own trading chunk (ADR 0017) and
  * handed to the Session when it arrives; until then the Frame update carries no account.
  */
 export interface PaperDesk {
-  trade(command: PaperCommand, live: MarketState): OrderResult
+  /** `at` is the Session's clock, stamped on a resting Order. */
+  trade(command: PaperCommand, live: MarketState, at: number): OrderResult
+  /** A live event, after the live market state has taken it: Trades fill resting Orders. */
+  receive(event: MarketEvent, live: MarketState): void
   value(live: MarketState): AccountValue
 }
 
@@ -131,6 +138,7 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
       received.events += 1
       record(recording, event, live)
       applyEvent(live, event)
+      paper?.receive(event, live)
     },
     /** Called once per Feed message, before its events arrive through `receive`. */
     countMessage(): void {
@@ -175,7 +183,7 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
     /** An Order or a close, filled against the live Book whatever the view shows. */
     trade(command: PaperCommand): OrderResult {
       if (!paper) return { filled: false, reason: 'The Paper account is still loading.' }
-      return paper.trade(command, live)
+      return paper.trade(command, live, now())
     },
     /** The Recording's window as a file (ADR 0005), with the Candles from before it. */
     exportRecording(): Promise<Uint8Array> {
