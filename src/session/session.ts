@@ -35,6 +35,9 @@ import {
 } from './recording.ts'
 import { encodeRecording, type SavedRecording } from './recording-file.ts'
 
+/** Trades kept for the account while it loads: minutes of a busy Market, then the rest are left out. */
+const MAX_WAITING = 50_000
+
 export const REPLAY_SPEEDS = [1, 5, 20] as const
 export type ReplaySpeed = (typeof REPLAY_SPEEDS)[number]
 
@@ -99,6 +102,12 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
   const live = createMarketState()
   // Trades on the live Feed only: Replay never feeds it (ADR 0017).
   let paper: PaperDesk | null = null
+  /**
+   * Trades that arrived while the account's chunk loaded and caught up, for it to apply in order
+   * once it attaches: one through a Take-profit, Stop-loss or resting price is not lost. Null
+   * when nothing is loading.
+   */
+  let waiting: MarketEvent[] | null = null
   /** What the ticket has typed, estimated on every pull; null when the ticket wants none. */
   let ticket: Ticket | null = null
   /** The estimate last sent, as JSON: small, flat, and compared once a Frame. */
@@ -171,7 +180,9 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
       received.events += 1
       record(recording, event, live)
       applyEvent(live, event)
-      paper?.apply(event, live)
+      if (paper) paper.apply(event, live)
+      else if (waiting && event.kind === 'trade' && waiting.length < MAX_WAITING)
+        waiting.push(event)
     },
     /** Called once per Feed message, before its events arrive through `receive`. */
     countMessage(): void {
@@ -209,9 +220,21 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
           break
       }
     },
-    /** The Paper account, once its chunk has loaded. */
+    /**
+     * The account's chunk started loading: Trades from now on wait for it. Called before the
+     * desk reads the time it catches up to, so no Trade falls between the Candles and live.
+     */
+    paperLoading(): void {
+      if (!paper) waiting ??= []
+    },
+    /**
+     * The Paper account, once its chunk has loaded and caught up: the Trades that came while it
+     * did are applied first, in order, against the live Book as it is now.
+     */
     attachPaper(desk: PaperDesk): void {
       paper = desk
+      for (const event of waiting ?? []) desk.apply(event, live)
+      waiting = null
     },
     /** An Order or a close, filled against the live Book whatever the view shows. */
     trade(command: PaperCommand): PaperResult {

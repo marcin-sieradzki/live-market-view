@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { MarketEvent } from '../market/market-state.ts'
 import { decodeRecording } from './recording-file.ts'
-import { createSession } from './session.ts'
+import { createSession, type PaperDesk } from './session.ts'
 import { createPaperDesk } from './trading.ts'
 
 const heartbeat: MarketEvent = { kind: 'heartbeat', seq: 1, receivedAt: 0, counter: 1 }
@@ -249,6 +249,29 @@ describe('the Paper account in the Session', () => {
     expect(session.takeFrameUpdate()?.account?.positions[0]?.liquidation).toBe(9045)
     session.receive(book(2, 9040, 9041))
     expect(session.takeFrameUpdate()?.account?.positions).toEqual([])
+  })
+
+  it('applies the Trades that arrive while the Paper account loads, in order, once it attaches', () => {
+    const session = createSession({ now: () => T0 })
+    session.receive(increments)
+    // The worker starts loading the account's chunk: catch-up fetches Candles meanwhile.
+    session.paperLoading()
+    session.receive(book(1, 9999, 10000))
+    session.receive(tradeAt(T0 + 1, 9900))
+    session.receive(tradeAt(T0 + 2, 9899))
+    const applied: number[] = []
+    const desk = {
+      apply(event: MarketEvent) {
+        if (event.kind === 'trade') applied.push(event.price)
+        return []
+      },
+      value: () => undefined,
+      news: () => [],
+    } as unknown as PaperDesk
+    session.attachPaper(desk)
+    expect(applied).toEqual([9900, 9899])
+    session.receive(tradeAt(T0 + 3, 9898))
+    expect(applied).toEqual([9900, 9899, 9898])
   })
 
   it('fills a resting limit Order when a live Trade prints through its price', async () => {

@@ -41,8 +41,10 @@ let increments = FALLBACK_INCREMENTS
  * handed to the Session once the time the tab was closed is caught up from Candles.
  */
 let paperLoaded: Promise<void> | null = null
-const loadPaper = () =>
-  (paperLoaded ??= import('./session/trading.ts').then(
+const loadPaper = () => {
+  // Trades from here wait for the account, which catches up to a time it reads after this.
+  session.paperLoading()
+  return (paperLoaded ??= import('./session/trading.ts').then(
     async ({ createPaperDesk, openAccountStorage }) =>
       session.attachPaper(
         await createPaperDesk({
@@ -62,6 +64,7 @@ const loadPaper = () =>
         }),
       ),
   ))
+}
 
 async function trade(data: ToWorker & { type: 'paper' }) {
   // Stress mode plays a Recording through the live state: nothing there is the real Market.
