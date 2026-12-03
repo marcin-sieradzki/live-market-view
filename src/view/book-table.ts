@@ -236,10 +236,6 @@ export function paintBook(
       c.flashAt = -Infinity
     }
     shownKey = key
-  } else if (everyCell) {
-    // Stress mode's "before": the Spread and last price are written again too.
-    shownSpread = ''
-    shownLast = ''
   }
   fading = false
   const { bids, asks } = rows[market]
