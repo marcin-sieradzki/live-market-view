@@ -17,6 +17,7 @@ export type {
 } from '../market/market-state.ts'
 export { BOOK_ROWS, DEPTH_LEVELS, PANELS, TRADE_ROWS } from './frame-update.ts'
 export type {
+  AccountView,
   BookChange,
   BookRow,
   FrameStats,
@@ -72,6 +73,8 @@ export type ToWorker =
   | { type: 'crash'; how: WorkerCrash }
   /** An Order or a close on the Paper account (ADR 0017); answered with `paper` and its `id`. */
   | { type: 'paper'; id: number; command: PaperCommand }
+  /** Reset the Paper account to $10,000; the next Frame update shows it. */
+  | { type: 'paper-reset' }
   /** A transport bar control (ADR 0005). */
   | { type: 'replay'; command: ReplayCommand }
   /** Asks for the Recording as a file (ADR 0005); answered with `recording`. */

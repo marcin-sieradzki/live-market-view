@@ -1,0 +1,89 @@
+import { MARKETS } from '../market/market-state.ts'
+import { createPaperAccount, type PaperAccount } from '../market/paper-account.ts'
+
+/**
+ * How the Paper account is kept in the browser (ADR 0017). The version changes only when a field
+ * changes meaning; a field added later needs no new version: an older save lacks it and gets it
+ * from a fresh account, and fields this release doesn't know are kept as they were saved.
+ */
+export const SAVED_VERSION = 1
+
+export interface SavedAccount {
+  version: typeof SAVED_VERSION
+  /** Wall time of the save, for catching up the time the tab was closed. */
+  savedAt: number
+  account: PaperAccount
+}
+
+export function saveAccount(account: PaperAccount, savedAt: number): SavedAccount {
+  return { version: SAVED_VERSION, savedAt, account: structuredClone(account) }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Fields of the same kind: both arrays, both plain objects, or the same primitive type. */
+function sameKind(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b)
+  if (isRecord(a) || isRecord(b)) return isRecord(a) && isRecord(b)
+  return typeof a === typeof b
+}
+
+const isMoney = (value: unknown): value is number => Number.isSafeInteger(value)
+
+function isPosition(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    (value.side === 'long' || value.side === 'short') &&
+    isMoney(value.size) &&
+    (value.size as number) > 0 &&
+    isMoney(value.cost) &&
+    isMoney(value.margin) &&
+    isMoney(value.leverage) &&
+    (value.leverage as number) >= 1
+  )
+}
+
+function isOrder(value: unknown, nextId: number): boolean {
+  return (
+    isRecord(value) &&
+    isMoney(value.id) &&
+    (value.id as number) > 0 &&
+    (value.id as number) < nextId &&
+    (MARKETS as readonly string[]).includes(value.market as string) &&
+    (value.side === 'buy' || value.side === 'sell') &&
+    isMoney(value.size) &&
+    (value.size as number) > 0 &&
+    isMoney(value.price) &&
+    (value.price as number) > 0 &&
+    isMoney(value.placedAt) &&
+    isMoney(value.reserved) &&
+    (value.reserved as number) >= 0
+  )
+}
+
+/**
+ * The account a save holds, or null when it can't be trusted (another version, or a field this
+ * release relies on that is missing its kind), and the account starts again at $10,000.
+ */
+export function restoreAccount(saved: unknown): { account: PaperAccount; savedAt: number } | null {
+  if (!isRecord(saved) || saved.version !== SAVED_VERSION || !isRecord(saved.account)) return null
+  const stored = saved.account
+  const fresh = createPaperAccount() as unknown as Record<string, unknown>
+  const account: Record<string, unknown> = { ...stored }
+  for (const [key, value] of Object.entries(fresh)) {
+    if (!(key in stored)) account[key] = value
+    else if (!sameKind(stored[key], value)) return null
+  }
+  if (!isMoney(account.balance)) return null
+  const positions = account.positions as Record<string, unknown>
+  for (const [market, position] of Object.entries(positions)) {
+    if (!(MARKETS as readonly string[]).includes(market) || !isPosition(position)) return null
+  }
+  if (!isMoney(account.nextOrderId)) return null
+  const nextId = account.nextOrderId as number
+  if (!(account.orders as unknown[]).every((order) => isOrder(order, nextId))) return null
+  const savedAt = isMoney(saved.savedAt) ? saved.savedAt : 0
+  return { account: account as unknown as PaperAccount, savedAt }
+}

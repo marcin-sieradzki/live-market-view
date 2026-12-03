@@ -235,7 +235,7 @@ describe('the Session’s Paper account (ADR 0017)', () => {
       bids: [9999, 100_000_000],
       asks: [10000, 100_000_000],
     })
-    session.attachPaper(createPaperDesk())
+    session.attachPaper(await createPaperDesk({ storage: null }))
     const placed = session.trade({
       do: 'limit',
       market: 'BTC-USD',
@@ -243,7 +243,7 @@ describe('the Session’s Paper account (ADR 0017)', () => {
       price: 9900,
       size: { usd: 99_000_000 },
     })
-    expect(placed).toMatchObject({ filled: false, resting: { id: 1, placedAt: T0 } })
+    expect(placed).toMatchObject({ filled: false, resting: { id: 1 } })
     expect(session.takeFrameUpdate()?.account?.orders).toHaveLength(1)
 
     session.receive(tradeAt(T0 + 1, 9900))

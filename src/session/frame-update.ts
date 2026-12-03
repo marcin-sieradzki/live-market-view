@@ -22,6 +22,9 @@ import { topLevels, type BookSide } from '../market/book.ts'
 import { tradesSince } from '../market/trade-ring.ts'
 import type { AccountValue } from '../market/paper-account.ts'
 
+/** The Paper account as the view gets it: `inMemory` when the browser gives it no storage. */
+export type AccountView = AccountValue & { inMemory?: true }
+
 /** Levels per side the Book table shows (ADR 0002). */
 export const BOOK_ROWS = 16
 /** Rows of the Trades tab: the most Trades one Frame update carries per Market. */
@@ -109,7 +112,7 @@ export interface FrameUpdate {
   /** Present when it changed since the last Frame update. */
   clock?: SessionClock
   /** The Paper account valued at the Mid price, when any of it changed (ADR 0017). */
-  account?: AccountValue
+  account?: AccountView
   /**
    * The view must drop all it kept (Candles, Book rows, last price) before applying this update:
    * the source changed or Replay seeked, and this update starts the new state from scratch.
@@ -178,9 +181,10 @@ function candleChange(series: CandleSeries, sent: CandlesSent): Candle[] | null 
   return candlesFrom(series, from)
 }
 
-function sameAccount(a: AccountValue, b: AccountValue | null): boolean {
+function sameAccount(a: AccountView, b: AccountView | null): boolean {
   if (!b || a.balance !== b.balance || a.equity !== b.equity || a.unrealised !== b.unrealised)
     return false
+  if (a.inMemory !== b.inMemory) return false
   if (a.positions.length !== b.positions.length || a.orders.length !== b.orders.length) return false
   const sameOrders = a.orders.every((o, i) => {
     const q = b.orders[i]!
@@ -203,7 +207,7 @@ function sameAccount(a: AccountValue, b: AccountValue | null): boolean {
 }
 
 export function createFrameUpdater() {
-  let account: AccountValue | null = null
+  let account: AccountView | null = null
   let connection: ConnectionState = 'offline'
   let gaps = 0
   const sent = {} as Record<MarketId, Sent>
@@ -231,7 +235,7 @@ export function createFrameUpdater() {
       state: MarketState,
       received?: FrameStats,
       wanted: Wanted = BOOK_TAB,
-      paper?: AccountValue,
+      paper?: AccountView,
     ): FrameUpdate | null {
       const update: FrameUpdate = { markets: {} }
       let changed = false

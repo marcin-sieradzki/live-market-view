@@ -1,6 +1,6 @@
 import {
   MARKETS,
-  type AccountValue,
+  type AccountView,
   type Increments,
   type MarketId,
   type OrderValue,
@@ -16,7 +16,7 @@ import { formatMoney } from './money.ts'
  * `data-sign` attributes here, only where they changed (ADR 0002).
  */
 
-let painted: AccountValue | null = null
+let painted: AccountView | null = null
 const paintedSteps: Partial<Record<MarketId, Increments | null>> = {}
 let changed = true
 const roots = new Set<HTMLElement>()
@@ -137,6 +137,9 @@ export function paintAccount(): void {
           break
         case 'count':
           write(field, String(account.positions.length))
+          break
+        case 'memory':
+          field.hidden = !account.inMemory
           break
         case 'empty':
           field.hidden = account.positions.length > 0
