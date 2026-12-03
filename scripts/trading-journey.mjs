@@ -56,11 +56,11 @@ const checkedSide = (page) =>
 const positions = (page) =>
   page.evaluate(() => document.querySelectorAll('[data-position]:not([hidden])').length)
 
-/** Every shown Position row's buttons lie inside the panel and the window. */
-async function actionsInView(page) {
-  return page.evaluate(() => {
+/** Every shown row's buttons (a Position's by default) lie inside the panel and the window. */
+async function actionsInView(page, rows = '[data-position]') {
+  return page.evaluate((rows) => {
     const panel = document.querySelector('[data-paper-panel]')?.getBoundingClientRect()
-    const buttons = [...document.querySelectorAll('[data-position]:not([hidden]) button')]
+    const buttons = [...document.querySelectorAll(`${rows}:not([hidden]) button`)]
     if (!panel || buttons.length === 0) return false
     return buttons.every((button) => {
       const box = button.getBoundingClientRect()
@@ -71,7 +71,7 @@ async function actionsInView(page) {
         box.right <= window.innerWidth
       )
     })
-  })
+  }, rows)
 }
 
 const noSideScroll = (page) =>
@@ -117,13 +117,28 @@ for (const theme of ['light', 'dark']) {
     check(await actionsInView(page), `${theme} 1280: Edit and Close in view`)
     check(await noSideScroll(page), `${theme} 1280: the panel does not scroll sideways`)
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/${theme}-1280.png` })
+    // A resting limit Order, far below the market, for the Orders tab.
+    await page.getByRole('radio', { name: 'Limit' }).click()
+    await page.getByRole('radio', { name: /^Buy/ }).click()
+    await page.getByLabel('Limit price').fill('40000')
+    await page.getByLabel('Size', { exact: true }).fill('100')
+    await page.getByLabel('Size', { exact: true }).press('Enter')
+    await page.getByRole('tab', { name: /^Orders/ }).click()
+    await page.waitForSelector('[data-order-slot]:not([hidden])', { timeout: 5000 })
     // The same account at the widths between the phone and lg, and on wide screens.
     for (const width of [965, 800, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 })
       await page.waitForTimeout(400)
+      check(await actionsInView(page, '[data-order-slot]'), `${theme} ${width}: Cancel in view`)
+      check(await noSideScroll(page), `${theme} ${width}: Orders do not scroll sideways`)
+      if (SHOTS)
+        await page.screenshot({ path: `${SHOTS}/${theme}-${width}-orders.png`, fullPage: true })
+      await page.getByRole('tab', { name: /^Positions/ }).click()
+      await page.waitForTimeout(200)
       check(await actionsInView(page), `${theme} ${width}: Edit and Close in view`)
       check(await noSideScroll(page), `${theme} ${width}: nothing scrolls sideways`)
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/${theme}-${width}.png`, fullPage: true })
+      await page.getByRole('tab', { name: /^Orders/ }).click()
     }
     check(errors.length === 0, `${theme} desktop: no console errors ${errors.join(' | ')}`)
     await page.close()

@@ -6,9 +6,10 @@ import {
   type MarketState,
 } from '../market/market-state.ts'
 import type {
-  Closed,
+  AccountEvent,
   Exits,
   ExitsResult,
+  LimitOrder,
   MarketOrder,
   OrderResult,
   Ticket,
@@ -49,6 +50,8 @@ export type ReplayCommand =
 /** What the ticket and the Positions tab ask of the Paper account (ADR 0017). */
 export type PaperCommand =
   | ({ do: 'order' } & MarketOrder)
+  | ({ do: 'limit' } & LimitOrder)
+  | { do: 'cancel'; id: number }
   | { do: 'close'; market: MarketId }
   /** Sets or clears a Position's Take-profit and Stop-loss. */
   | ({ do: 'exits' } & Exits)
@@ -69,8 +72,11 @@ export interface PaperDesk {
   value(live: MarketState): AccountView
   /** What the ticket's typed Order would get on the live Book now. */
   estimate(ticket: Ticket, live: MarketState): TicketEstimate
-  /** A live market event, after market state took it: Liquidations happen here (ADR 0017). */
-  apply(event: MarketEvent, live: MarketState): Closed[]
+  /**
+   * A live market event, after market state took it: Trades fill resting limit Orders and Book
+   * changes liquidate here (ADR 0017).
+   */
+  apply(event: MarketEvent, live: MarketState): AccountEvent[]
 }
 
 export interface SessionOptions {

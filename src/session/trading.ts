@@ -1,9 +1,11 @@
 import type { MarketState } from '../market/market-state.ts'
 import {
   applyMarketEvent,
+  cancelOrder,
   closePosition,
   createPaperAccount,
   estimateTicket,
+  placeLimitOrder,
   placeMarketOrder,
   setExits,
   valueAccount,
@@ -66,13 +68,35 @@ export async function createPaperDesk({
     writing ??= write(kept)
   }
 
+  const run = (command: Exclude<PaperCommand, { do: 'exits' }>, live: MarketState) => {
+    switch (command.do) {
+      case 'close':
+        return closePosition(account, live, command.market)
+      case 'cancel':
+        return cancelOrder(account, live, command.id)
+      case 'limit': {
+        const { market, side, size, price, leverage, takeProfit, stopLoss } = command
+        const order = { market, side, size, price, leverage, takeProfit, stopLoss }
+        return placeLimitOrder(account, live, order, now())
+      }
+      case 'order': {
+        const { market, side, size, leverage, takeProfit, stopLoss } = command
+        return placeMarketOrder(account, live, {
+          market,
+          side,
+          size,
+          leverage,
+          takeProfit,
+          stopLoss,
+        })
+      }
+    }
+  }
+
   return {
     trade(command: Exclude<PaperCommand, { do: 'exits' }>, live: MarketState) {
-      const result =
-        command.do === 'close'
-          ? closePosition(account, live, command.market)
-          : placeMarketOrder(account, live, command)
-      if (result.filled) changed()
+      const result = run(command, live)
+      if (result.filled || result.reason === undefined) changed()
       return result
     },
     exits(exits, live) {
@@ -81,9 +105,9 @@ export async function createPaperDesk({
       return set
     },
     apply(event, live) {
-      const closed = applyMarketEvent(account, live, event)
-      if (closed.length > 0) changed()
-      return closed
+      const happened = applyMarketEvent(account, live, event)
+      if (happened.length > 0) changed()
+      return happened
     },
     estimate: (ticket, live) => estimateTicket(account, live, ticket),
     reset() {

@@ -18,9 +18,9 @@ export function abandonPaper(): void {
   waiting.clear()
 }
 
-/** Sends an Order, a close or a Position's exits to the Paper account in the worker (ADR 0017). */
+/** Sends an Order, a cancel, a close or a Position's exits to the Paper account in the worker (ADR 0017). */
 export function sendPaper(command: PaperCommand & { do: 'exits' }): Promise<ExitsResult>
-export function sendPaper(command: PaperCommand & { do: 'order' | 'close' }): Promise<OrderResult>
+export function sendPaper(command: Exclude<PaperCommand, { do: 'exits' }>): Promise<OrderResult>
 export function sendPaper(command: PaperCommand): Promise<PaperResult> {
   const post = trading.post
   if (!post) return Promise.resolve({ filled: false, reason: 'The app is still starting.' })

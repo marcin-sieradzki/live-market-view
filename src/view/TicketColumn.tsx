@@ -18,13 +18,14 @@ import {
   type MarketId,
   type OrderResult,
   type OrderSide,
+  type OrderValue,
   type Ticket as TicketInputs,
 } from '../session/protocol.ts'
 import { attachAccount, incrementsFor } from './account-panel.ts'
 import { cn } from './cn.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import { exitsFrom, PRICE_INPUT } from './exits.ts'
-import { formatMoney } from './money.ts'
+import { formatMoney, parsePrice } from './money.ts'
 import { resetPaper, sendPaper, sendTicket } from './paper-commands.ts'
 import {
   attachEstimate,
@@ -70,23 +71,49 @@ function EstimateRow({ label, field, warn }: { label: string; field: string; war
   )
 }
 
+type OrderType = 'market' | 'limit'
+
 function isSide(value: string | null): value is OrderSide {
   return value === 'buy' || value === 'sell'
 }
 
-/** What the person reads after placing: the Fill, or why nothing happened. */
+function isType(value: string | null): value is OrderType {
+  return value === 'market' || value === 'limit'
+}
+
+const SEG_ITEM = 'h-7 text-[12.5px] font-medium text-mut data-checked:text-fg'
+const INPUT =
+  'font-number h-[34px] w-full min-w-0 rounded-[9px] border-0 bg-raise ps-2.5 pe-12 text-[13px] text-fg shadow-[inset_0_0_0_1px_var(--hair)] placeholder:text-mut'
+const SUFFIX =
+  'font-number pointer-events-none absolute end-2.5 top-0 flex h-[34px] items-center text-[11.5px] text-mut'
+
+/** What the person reads after placing: the Fill, the resting Order, or why nothing happened. */
 function describe(result: OrderResult): { text: string; kind: 'done' | 'block' } {
-  if (!result.filled) return { text: result.reason, kind: 'block' }
+  if (result.filled === false) {
+    if (result.reason !== undefined) return { text: result.reason, kind: 'block' }
+    const order = 'resting' in result ? result.resting : result.cancelled
+    const verb = order.side === 'buy' ? 'Buy' : 'Sell'
+    const where = 'resting' in result ? 'rests in Orders' : 'cancelled'
+    return { text: `${verb} ${restingText(order)} ${where}.`, kind: 'done' }
+  }
   const steps = incrementsFor(result.market)
   const verb = result.side === 'buy' ? 'Bought' : 'Sold'
   if (!steps) return { text: `${verb} for ${formatMoney(result.notional)}.`, kind: 'done' }
   const size = formatUnitsTo(result.size, steps.size, 5)
   const price = formatUnits(result.price, steps.price)
   const levels = result.levels === 1 ? '1 Level' : `${result.levels} Levels`
-  return {
-    text: `${verb} ${size} ${BASE[result.market]} at ${price} across ${levels}, fee ${formatMoney(result.fee)}.`,
-    kind: 'done',
-  }
+  let text = `${verb} ${size} ${BASE[result.market]} at ${price} across ${levels}, fee ${formatMoney(result.fee)}.`
+  if (result.resting) text += ` The other ${restingText(result.resting)} rests in Orders.`
+  if (result.unrested) text += ` ${result.unrested}`
+  return { text, kind: 'done' }
+}
+
+/** "0.01 BTC at 99.00" for a resting Order. */
+function restingText(order: OrderValue): string {
+  const steps = incrementsFor(order.market)
+  if (!steps) return 'Order'
+  const size = formatUnitsTo(order.size, steps.size, 5)
+  return `${size} ${BASE[order.market]} at ${formatUnits(order.price, steps.price)}`
 }
 
 const MINI =
@@ -172,13 +199,15 @@ function AccountHeader() {
 }
 
 /**
- * The market Order ticket: inputs are UI state (ADR 0016); the estimate for them is worked out in
- * the worker from the live Book and written by the frame loop (ADR 0002).
+ * The Order ticket, market or limit: inputs are UI state (ADR 0016); a market Order's estimate for
+ * them is worked out in the worker from the live Book and written by the frame loop (ADR 0002).
  */
 function Ticket() {
   const market = useUi((s) => s.market)
   const side = useTicketSide((s) => s.side)
+  const [type, setType] = useState<OrderType>('market')
   const [size, setSize] = useState('')
+  const [limit, setLimit] = useState('')
   const [unit, setUnit] = useState<SizeUnit>('usd')
   const [takeProfit, setTakeProfit] = useState('')
   const [stopLoss, setStopLoss] = useState('')
@@ -187,6 +216,7 @@ function Ticket() {
   const [leverage, setLeverage] = useState(1)
   const base = BASE[market]
   const sizeId = useId()
+  const priceId = useId()
   const exitsId = useId()
   const sizeUnit = unit === 'usd' ? 'USD' : base
 
@@ -228,22 +258,29 @@ function Ticket() {
       setNote({ text: 'An Order must be at least $10.', kind: 'block' })
       return
     }
+    let price = 0
+    if (type === 'limit') {
+      const steps = incrementsFor(market)
+      const parsed = steps ? parsePrice(limit, steps.price) : null
+      if (parsed === null) {
+        const step = steps ? ` in steps of ${steps.price}` : ''
+        setNote({ text: `Type a limit price in USD${step}.`, kind: 'block' })
+        return
+      }
+      price = parsed
+    }
     if ('reason' in exits) {
       setNote({ text: exits.reason, kind: 'block' })
       return
     }
     setPlacing(true)
-    const result = await sendPaper({
-      do: 'order',
-      market,
-      side,
-      size: typed,
-      leverage,
-      ...exits,
-    })
+    const order = { market, side, size: typed, leverage, ...exits }
+    const result = await sendPaper(
+      type === 'limit' ? { do: 'limit', price, ...order } : { do: 'order', ...order },
+    )
     setPlacing(false)
     setNote(describe(result))
-    if (result.filled) {
+    if (result.filled || 'resting' in result) {
       setTakeProfit('')
       setStopLoss('')
     }
@@ -253,7 +290,7 @@ function Ticket() {
     <form
       onSubmit={place}
       className="flex flex-col gap-2.5 p-3"
-      aria-label={`${base} market Order`}
+      aria-label={`${base} ${type} Order`}
     >
       <SegmentedControl
         aria-label="Side"
@@ -279,7 +316,23 @@ function Ticket() {
           Sell / Short
         </SegmentedControlItem>
       </SegmentedControl>
-      <div className="flex justify-end">
+      <div className="flex items-center justify-between gap-2">
+        <SegmentedControl
+          aria-label="Order type"
+          value={type}
+          onValueChange={(value) => {
+            if (isType(value)) setType(value)
+          }}
+          className="grid w-[150px] grid-cols-2 rounded-[9px] border-hair bg-raise p-[2px]"
+        >
+          <SegmentedControlIndicator className="rounded-[7px] border-0 bg-panel shadow-[0_0_0_1px_var(--hair)]" />
+          <SegmentedControlItem value="market" className={SEG_ITEM}>
+            Market
+          </SegmentedControlItem>
+          <SegmentedControlItem value="limit" className={SEG_ITEM}>
+            Limit
+          </SegmentedControlItem>
+        </SegmentedControl>
         <SegmentedControl
           aria-label="Size in"
           value={unit}
@@ -336,6 +389,25 @@ function Ticket() {
           ))}
         </div>
       </div>
+      {type === 'limit' && (
+        <div className="flex flex-col gap-1">
+          <label htmlFor={priceId} className={LABEL}>
+            Limit price
+          </label>
+          <div className="relative flex">
+            <input
+              id={priceId}
+              value={limit}
+              onChange={(event) => setLimit(event.target.value)}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="Price"
+              className={INPUT}
+            />
+            <span className={SUFFIX}>USD</span>
+          </div>
+        </div>
+      )}
       <Slider
         min={1}
         max={MAX_LEVERAGE}
@@ -401,19 +473,26 @@ function Ticket() {
           />
         </div>
       </div>
-      <div
-        ref={attachEstimate}
-        className="flex flex-col gap-1 rounded-[10px] bg-raise p-2.5 text-[12px] leading-[1.35]"
-      >
-        <dl aria-label="Estimate against the live Book" className="m-0 flex flex-col gap-1">
-          <EstimateRow label="Estimated fill price" field="price" />
-          <EstimateRow label="Slippage, walking the Book" field="slippage" />
-          <EstimateRow label="Fee 0.05% taker" field="fee" />
-          <EstimateRow label="Margin required" field="margin" />
-          <EstimateRow label="Liquidation price" field="liquidation" warn />
-        </dl>
-        <p data-estimate="reason" hidden className="m-0 pt-0.5 text-down" />
-      </div>
+      {type === 'market' ? (
+        <div
+          ref={attachEstimate}
+          className="flex flex-col gap-1 rounded-[10px] bg-raise p-2.5 text-[12px] leading-[1.35]"
+        >
+          <dl aria-label="Estimate against the live Book" className="m-0 flex flex-col gap-1">
+            <EstimateRow label="Estimated fill price" field="price" />
+            <EstimateRow label="Slippage, walking the Book" field="slippage" />
+            <EstimateRow label="Fee 0.05% taker" field="fee" />
+            <EstimateRow label="Margin required" field="margin" />
+            <EstimateRow label="Liquidation price" field="liquidation" warn />
+          </dl>
+          <p data-estimate="reason" hidden className="m-0 pt-0.5 text-down" />
+        </div>
+      ) : (
+        <p className="m-0 text-[12px] leading-[1.35] text-mut">
+          Rests until a real Trade prints through its price, then fills at it. Fee 0.02%; a price
+          that crosses the Book fills at once at 0.05%.
+        </p>
+      )}
       <Button
         type="submit"
         disabled={placing}

@@ -21,19 +21,24 @@ export function parseMoney(text: string): number | null {
   return Number(whole + fraction.padEnd(6, '0'))
 }
 
+const TYPED_PRICE = /^\d{1,12}(\.\d{0,12})?$/
+
 /**
- * A typed price ("105,000.50") as a whole number of the Market's price increment (ADR 0011), or
- * null when it is not a positive price on a tick. Never through a float.
+ * A typed price ("101,250.50") as ticks of `increment` (ADR 0011), never through a float; null
+ * when it is not a positive price on a tick.
  */
 export function parsePrice(text: string, increment: string): number | null {
   const plain = text.trim().replace(/[$,\s]/g, '')
-  if (!/^\d{1,12}(\.\d*)?$/.test(plain)) return null
+  if (!TYPED_PRICE.test(plain)) return null
   const [whole = '0', fraction = ''] = plain.split('.')
-  const [stepWhole = '0', stepFraction = ''] = increment.split('.')
-  const places = stepFraction.length
-  if (fraction.replace(/0+$/, '').length > places) return null
-  const scaled = Number(whole + fraction.padEnd(places, '0').slice(0, places))
-  const step = Number(stepWhole + stepFraction)
-  if (scaled === 0 || scaled % step !== 0) return null
-  return scaled / step
+  const dot = increment.indexOf('.')
+  const places = dot === -1 ? 0 : increment.length - dot - 1
+  const extra = fraction.replace(/0+$/, '')
+  if (extra.length > places) return null
+  const scaled = BigInt(whole + extra.padEnd(places, '0'))
+  const step = BigInt(increment.replace('.', ''))
+  if (step <= 0n || scaled % step !== 0n) return null
+  const ticks = scaled / step
+  if (ticks === 0n) return null
+  return ticks > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(ticks)
 }

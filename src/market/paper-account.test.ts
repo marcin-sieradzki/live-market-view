@@ -58,6 +58,7 @@ describe('the Paper account', () => {
       equity: usd(10_000),
       unrealised: 0,
       positions: [],
+      orders: [],
     })
   })
 
