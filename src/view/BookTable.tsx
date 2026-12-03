@@ -1,5 +1,6 @@
 import { BOOK_ROWS } from '../session/protocol.ts'
 import { attachBookTable } from './book-table.ts'
+import { cn } from './cn.ts'
 
 // Row 0 is nearest the Spread: asks are listed from row 15 down to 0, bids from 0 to 15.
 const ASK_ROWS = Array.from({ length: BOOK_ROWS }, (_, i) => BOOK_ROWS - 1 - i)
@@ -47,10 +48,10 @@ export function BookTable() {
         {ASK_ROWS.map((row) => (
           <tr key={row} data-side="asks" data-row={row} className={ROW}>
             <td className="p-0 ps-3.5 text-left text-down" />
-            <td className={CELL + ' text-fg'}>
+            <td className={cn(CELL, 'text-fg')}>
               <span data-part="size" className="book-size" />
             </td>
-            <td className={CELL + ' pe-3.5 text-mut'} />
+            <td className={cn(CELL, 'pe-3.5 text-mut')} />
           </tr>
         ))}
       </tbody>
@@ -78,10 +79,10 @@ export function BookTable() {
         {BID_ROWS.map((row) => (
           <tr key={row} data-side="bids" data-row={row} className={ROW}>
             <td className="p-0 ps-3.5 text-left text-up" />
-            <td className={CELL + ' text-fg'}>
+            <td className={cn(CELL, 'text-fg')}>
               <span data-part="size" className="book-size" />
             </td>
-            <td className={CELL + ' pe-3.5 text-mut'} />
+            <td className={cn(CELL, 'pe-3.5 text-mut')} />
           </tr>
         ))}
       </tbody>
