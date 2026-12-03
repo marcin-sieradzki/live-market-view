@@ -165,16 +165,21 @@ export function paintLines(
   ctx.lineWidth = 1
   ctx.textBaseline = 'middle'
   ctx.font = `500 11px ${colours.number}`
-  for (const line of lines) {
+  // Tags and axis prices are spread so none covers another; the lines stay at their prices.
+  const at = lines.map((line) => priceY(l, line.price))
+  const placed = spread(
+    at.map((y) => Math.min(Math.max(y, 10), l.priceH - 10)),
+    l.priceH - 10,
+  )
+  lines.forEach((line, i) => {
     const colour = colours[COLOUR[line.kind]]
-    const at = priceY(l, line.price)
-    const above = at < 0
-    const off = above || at > l.priceH
-    const y = Math.min(Math.max(at, 10), l.priceH - 10)
+    const above = at[i]! < 0
+    const off = above || at[i]! > l.priceH
+    const y = placed[i]!
     if (off) {
       pill(ctx, `${line.tag} ${above ? '↑' : '↓'}`, l.plotW - 4, y, colour, colours, 'right')
     } else {
-      const ly = Math.round(at) + 0.5
+      const ly = Math.round(at[i]!) + 0.5
       ctx.strokeStyle = colour
       ctx.setLineDash([5, 4])
       ctx.beginPath()
@@ -183,7 +188,7 @@ export function paintLines(
       ctx.stroke()
       ctx.setLineDash([])
       pill(ctx, line.label, 8, ly, colour, colours, 'left')
-      pill(ctx, line.tag, l.plotW - 4, ly, colour, colours, 'right')
+      pill(ctx, line.tag, l.plotW - 4, y, colour, colours, 'right')
     }
     // The price on the axis, filled like the live price's pill.
     ctx.fillStyle = colour
@@ -194,6 +199,26 @@ export function paintLines(
     ctx.font = `600 11px ${colours.number}`
     ctx.fillText(formatUnits(line.price, increment), l.plotW + 10, y + 0.5)
     ctx.font = `500 11px ${colours.number}`
-  }
+  })
   ctx.restore()
+}
+
+/** Heights of 20 px pills, moved apart as little as needed so none overlaps, no lower than `bottom`. */
+export function spread(ys: readonly number[], bottom: number): number[] {
+  const GAP = 21
+  const order = ys.map((_, i) => i).sort((a, b) => ys[a]! - ys[b]!)
+  const out = [...ys]
+  let last = -Infinity
+  for (const i of order) {
+    out[i] = Math.max(ys[i]!, last + GAP)
+    last = out[i]!
+  }
+  // Pushed past the bottom: move back up from there.
+  let limit = bottom
+  for (const i of [...order].reverse()) {
+    if (out[i]! <= limit) break
+    out[i] = limit
+    limit -= GAP
+  }
+  return out
 }

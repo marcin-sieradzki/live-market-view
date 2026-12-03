@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AccountView, Increments, PositionValue } from '../session/protocol.ts'
-import { chartLines } from './trading-lines.ts'
+import { chartLines, spread } from './trading-lines.ts'
 
 const steps: Increments = { price: '0.01', size: '0.00000001' }
 
@@ -71,5 +71,12 @@ describe('the Paper account’s lines on the chart (ADR 0017)', () => {
   it('draws nothing without an account or increments', () => {
     expect(chartLines(null, 'BTC-USD', steps)).toEqual([])
     expect(chartLines(account([long]), 'BTC-USD', null)).toEqual([])
+  })
+})
+
+describe('the lines’ tags and axis prices kept apart', () => {
+  it('moves overlapping pills apart, and back up from the bottom edge', () => {
+    expect(spread([100, 105, 300], 400)).toEqual([100, 121, 300])
+    expect(spread([390, 390, 50], 390)).toEqual([369, 390, 50])
   })
 })
