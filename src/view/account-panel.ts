@@ -72,6 +72,8 @@ function paintPosition(row: HTMLElement, position: PositionValue | undefined): v
   setAttribute(part('pnl'), 'data-sign', sign(position.unrealised))
   write(part('margin'), formatMoney(position.margin))
   write(part('liquidation'), price(position.liquidation))
+  write(part('tp'), price(position.takeProfit))
+  write(part('sl'), price(position.stopLoss))
 }
 
 const placedFormat = new Intl.DateTimeFormat('en-GB', {
@@ -102,6 +104,10 @@ function paintOrder(row: HTMLElement, order: OrderValue | undefined): void {
   write(part('size'), size)
   write(part('price'), price)
   write(part('away'), away(order))
+  const exit = (ticks: number | null) =>
+    ticks === null || !steps ? '—' : formatUnits(ticks, steps.price)
+  write(part('tp'), exit(order.takeProfit))
+  write(part('sl'), exit(order.stopLoss))
   write(part('placed'), placedFormat.format(order.placedAt))
   const verb = order.side === 'buy' ? 'buy' : 'sell'
   setAttribute(

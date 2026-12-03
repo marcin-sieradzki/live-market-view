@@ -23,6 +23,7 @@ import {
 import { attachAccount, incrementsFor } from './account-panel.ts'
 import { cn } from './cn.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
+import { exitsFrom, PRICE_INPUT } from './exits.ts'
 import { formatMoney, parseMoney, parsePrice } from './money.ts'
 import { resetPaper, sendPaper } from './paper-commands.ts'
 import { TICKET_PLACE } from './trading-frames.ts'
@@ -167,12 +168,15 @@ function Ticket() {
   const [type, setType] = useState<OrderType>('market')
   const [size, setSize] = useState('')
   const [limit, setLimit] = useState('')
+  const [takeProfit, setTakeProfit] = useState('')
+  const [stopLoss, setStopLoss] = useState('')
   const [note, setNote] = useState<{ text: string; kind: 'done' | 'block' } | null>(null)
   const [placing, setPlacing] = useState(false)
   const [leverage, setLeverage] = useState(1)
   const base = BASE[market]
   const sizeId = useId()
   const priceId = useId()
+  const exitsId = useId()
 
   const place = async (event: FormEvent) => {
     event.preventDefault()
@@ -190,21 +194,29 @@ function Ticket() {
     if (type === 'limit') {
       const steps = incrementsFor(market)
       const parsed = steps ? parsePrice(limit, steps.price) : null
-      if (parsed === null || parsed <= 0) {
+      if (parsed === null) {
         const step = steps ? ` in steps of ${steps.price}` : ''
         setNote({ text: `Type a limit price in USD${step}.`, kind: 'block' })
         return
       }
       price = parsed
     }
+    const exits = exitsFrom(market, takeProfit, stopLoss)
+    if ('reason' in exits) {
+      setNote({ text: exits.reason, kind: 'block' })
+      return
+    }
     setPlacing(true)
+    const order = { market, side, size: { usd }, leverage, ...exits }
     const result = await sendPaper(
-      type === 'limit'
-        ? { do: 'limit', market, side, price, size: { usd }, leverage }
-        : { do: 'order', market, side, size: { usd }, leverage },
+      type === 'limit' ? { do: 'limit', price, ...order } : { do: 'order', ...order },
     )
     setPlacing(false)
     setNote(describe(result))
+    if (result.filled || 'resting' in result) {
+      setTakeProfit('')
+      setStopLoss('')
+    }
   }
 
   return (
@@ -321,6 +333,36 @@ function Ticket() {
           ))}
         </div>
       </Slider>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="flex flex-col gap-1">
+          <label htmlFor={`${exitsId}-tp`} className={LABEL}>
+            Take-profit
+          </label>
+          <input
+            id={`${exitsId}-tp`}
+            value={takeProfit}
+            onChange={(event) => setTakeProfit(event.target.value)}
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="Optional"
+            className={PRICE_INPUT}
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor={`${exitsId}-sl`} className={LABEL}>
+            Stop-loss
+          </label>
+          <input
+            id={`${exitsId}-sl`}
+            value={stopLoss}
+            onChange={(event) => setStopLoss(event.target.value)}
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="Optional"
+            className={PRICE_INPUT}
+          />
+        </div>
+      </div>
       <p className="m-0 text-[12px] leading-[1.35] text-mut">
         {type === 'market'
           ? 'Fills at once against the live Book, Level by Level. Fee 0.05%.'

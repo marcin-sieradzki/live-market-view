@@ -86,6 +86,8 @@ describe('limit Orders on the Paper account', () => {
         price: 9900,
         placedAt: 5_000,
         mid: 10000,
+        takeProfit: null,
+        stopLoss: null,
       },
     })
     const value = valueAccount(account, state)
@@ -307,5 +309,32 @@ describe('limit Orders with leverage', () => {
       margin: usd(19.8),
     })
     expect(valueAccount(account, state).balance).toBe(usd(10_000 - 19.8 - 0.0198))
+  })
+})
+
+describe('limit Orders with a Take-profit and Stop-loss', () => {
+  it('carries them while resting and sets them on the Position it opens', () => {
+    const account = createPaperAccount()
+    const state = tight()
+    const order = { ...buyAt(9900, 99), takeProfit: 10500, stopLoss: 9500 }
+    expect(placeLimitOrder(account, state, order, 0)).toMatchObject({
+      resting: { takeProfit: 10500, stopLoss: 9500 },
+    })
+    print(account, state, 9899)
+    expect(valueAccount(account, state).positions[0]).toMatchObject({
+      takeProfit: 10500,
+      stopLoss: 9500,
+    })
+    // The next Trade at the Stop-loss closes it.
+    expect(print(account, state, 9500)).toMatchObject([{ reason: 'stop-loss' }])
+    expect(valueAccount(account, state).positions).toEqual([])
+  })
+
+  it('refuses exits on the wrong side of the Mid price', () => {
+    const account = createPaperAccount()
+    expect(placeLimitOrder(account, tight(), { ...buyAt(9900, 99), stopLoss: 10100 }, 0)).toEqual({
+      filled: false,
+      reason: "A long's Stop-loss must be below the Mid price.",
+    })
   })
 })

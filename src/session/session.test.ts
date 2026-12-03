@@ -274,3 +274,61 @@ describe('the Paper account in the Session', () => {
     expect(account?.positions).toMatchObject([{ side: 'long', entry: 9900 }])
   })
 })
+
+describe('Take-profit and Stop-loss through the Session (ADR 0017)', () => {
+  const BTC = 100_000_000
+  const book = (seq: number, bid: number, ask: number): MarketEvent => ({
+    kind: 'book',
+    seq,
+    receivedAt: 0,
+    market: 'BTC-USD',
+    snapshot: true,
+    bids: [bid, 10 * BTC],
+    asks: [ask, 10 * BTC],
+  })
+  const trade = (n: number, price: number) => tradeAt(T0 + n, price)
+
+  async function trading() {
+    const session = createSession()
+    session.receive({
+      kind: 'increments',
+      receivedAt: 0,
+      market: 'BTC-USD',
+      increments: { price: '0.01', size: '0.00000001' },
+    })
+    session.receive(book(1, 9999, 10000))
+    session.attachPaper(await createPaperDesk({ storage: null }))
+    return session
+  }
+
+  it('closes the live Position when a live Trade reaches its Stop-loss', async () => {
+    const session = await trading()
+    session.trade({
+      do: 'order',
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: 100_000_000 },
+      stopLoss: 9500,
+    })
+    expect(session.takeFrameUpdate()?.account?.positions).toHaveLength(1)
+    session.receive(book(2, 9400, 9401))
+    session.receive(trade(1, 9600))
+    expect(session.takeFrameUpdate()?.account?.positions).toHaveLength(1)
+    session.receive(trade(2, 9500))
+    expect(session.takeFrameUpdate()?.account?.positions).toEqual([])
+  })
+
+  it('sets and clears them by command', async () => {
+    const session = await trading()
+    session.trade({ do: 'order', market: 'BTC-USD', side: 'buy', size: { usd: 100_000_000 } })
+    expect(
+      session.trade({ do: 'exits', market: 'BTC-USD', takeProfit: 10500, stopLoss: null }),
+    ).toEqual({ set: true })
+    expect(session.takeFrameUpdate()?.account?.positions[0]).toMatchObject({
+      takeProfit: 10500,
+      stopLoss: null,
+    })
+    session.trade({ do: 'exits', market: 'BTC-USD', takeProfit: null, stopLoss: null })
+    expect(session.takeFrameUpdate()?.account?.positions[0]).toMatchObject({ takeProfit: null })
+  })
+})

@@ -5,7 +5,14 @@ import {
   type MarketId,
   type MarketState,
 } from '../market/market-state.ts'
-import type { AccountEvent, LimitOrder, MarketOrder, OrderResult } from '../market/paper-account.ts'
+import type {
+  AccountEvent,
+  Exits,
+  ExitsResult,
+  LimitOrder,
+  MarketOrder,
+  OrderResult,
+} from '../market/paper-account.ts'
 import {
   createFrameUpdater,
   type AccountView,
@@ -44,13 +51,20 @@ export type PaperCommand =
   | ({ do: 'limit' } & LimitOrder)
   | { do: 'cancel'; id: number }
   | { do: 'close'; market: MarketId }
+  /** Sets or clears a Position's Take-profit and Stop-loss. */
+  | ({ do: 'exits' } & Exits)
+
+/** What the Paper account answers a command with: an Order's Fill, or exits set. */
+export type PaperResult = OrderResult | ExitsResult
 
 /**
  * The Paper account and what it answers, loaded in the worker's own trading chunk (ADR 0017) and
  * handed to the Session when it arrives; until then the Frame update carries no account.
  */
 export interface PaperDesk {
-  trade(command: PaperCommand, live: MarketState): OrderResult
+  trade(command: Exclude<PaperCommand, { do: 'exits' }>, live: MarketState): OrderResult
+  /** Sets or clears a Position's Take-profit and Stop-loss. */
+  exits(exits: Exits, live: MarketState): ExitsResult
   /** Back to $10,000 with nothing open, and nothing of the old account kept. */
   reset(): void
   value(live: MarketState): AccountView
@@ -186,9 +200,9 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
       paper = desk
     },
     /** An Order or a close, filled against the live Book whatever the view shows. */
-    trade(command: PaperCommand): OrderResult {
+    trade(command: PaperCommand): PaperResult {
       if (!paper) return { filled: false, reason: 'The Paper account is still loading.' }
-      return paper.trade(command, live)
+      return command.do === 'exits' ? paper.exits(command, live) : paper.trade(command, live)
     },
     /** Reset to $10,000 (ADR 0017). */
     resetPaper(): void {

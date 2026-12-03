@@ -6,6 +6,7 @@ import {
   createPaperAccount,
   placeLimitOrder,
   placeMarketOrder,
+  setExits,
   valueAccount,
   type PaperAccount,
 } from '../market/paper-account.ts'
@@ -66,28 +67,41 @@ export async function createPaperDesk({
     writing ??= write(kept)
   }
 
-  const run = (command: PaperCommand, live: MarketState) => {
+  const run = (command: Exclude<PaperCommand, { do: 'exits' }>, live: MarketState) => {
     switch (command.do) {
       case 'close':
         return closePosition(account, live, command.market)
       case 'cancel':
         return cancelOrder(account, live, command.id)
       case 'limit': {
-        const { market, side, size, price, leverage } = command
-        return placeLimitOrder(account, live, { market, side, size, price, leverage }, now())
+        const { market, side, size, price, leverage, takeProfit, stopLoss } = command
+        const order = { market, side, size, price, leverage, takeProfit, stopLoss }
+        return placeLimitOrder(account, live, order, now())
       }
       case 'order': {
-        const { market, side, size, leverage } = command
-        return placeMarketOrder(account, live, { market, side, size, leverage })
+        const { market, side, size, leverage, takeProfit, stopLoss } = command
+        return placeMarketOrder(account, live, {
+          market,
+          side,
+          size,
+          leverage,
+          takeProfit,
+          stopLoss,
+        })
       }
     }
   }
 
   return {
-    trade(command: PaperCommand, live: MarketState) {
+    trade(command: Exclude<PaperCommand, { do: 'exits' }>, live: MarketState) {
       const result = run(command, live)
       if (result.filled || result.reason === undefined) changed()
       return result
+    },
+    exits(exits, live) {
+      const set = setExits(account, live, exits)
+      if (set.set) changed()
+      return set
     },
     apply(event, live) {
       const happened = applyMarketEvent(account, live, event)

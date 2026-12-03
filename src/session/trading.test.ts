@@ -250,6 +250,58 @@ describe('a Liquidation kept across reloads', () => {
   })
 })
 
+describe('Take-profit and Stop-loss kept across reloads', () => {
+  it('saves exits set on a Position, and a close by its Stop-loss', async () => {
+    const storage = memoryStorage()
+    const live = liveBook()
+    const desk = await createPaperDesk({ storage })
+    desk.trade(buy(100), live)
+    expect(desk.exits({ market: 'BTC-USD', takeProfit: 11000, stopLoss: 9500 }, live)).toEqual({
+      set: true,
+    })
+    await desk.saving()
+    const reloaded = await createPaperDesk({ storage })
+    expect(reloaded.value(live).positions[0]).toMatchObject({ takeProfit: 11000, stopLoss: 9500 })
+
+    const writes = storage.writes
+    reloaded.apply({ ...trade, price: 9600 }, live)
+    await reloaded.saving()
+    expect(storage.writes).toBe(writes)
+    reloaded.apply({ ...trade, price: 9500 }, live)
+    await reloaded.saving()
+    expect(storage.writes).toBe(writes + 1)
+    expect((await createPaperDesk({ storage })).value(live).positions).toEqual([])
+  })
+
+  it('restores a Position saved before exits existed, with none', async () => {
+    const storage = memoryStorage()
+    const live = liveBook()
+    const desk = await createPaperDesk({ storage })
+    desk.trade(buy(100), live)
+    await desk.saving()
+    const saved = storage.saved as { account: { positions: Record<string, object> } }
+    const position = saved.account.positions['BTC-USD'] as Record<string, unknown>
+    delete position.takeProfit
+    delete position.stopLoss
+    const reloaded = await createPaperDesk({ storage })
+    expect(reloaded.value(live).positions[0]).toMatchObject({ takeProfit: null, stopLoss: null })
+    reloaded.apply({ ...trade, price: 1 }, live)
+    expect(reloaded.value(live).positions).toHaveLength(1)
+  })
+})
+
+const trade = {
+  kind: 'trade',
+  seq: 2,
+  receivedAt: 0,
+  market: 'BTC-USD',
+  tradeId: 1,
+  price: 10000,
+  size: 1,
+  side: 'buy',
+  time: 0,
+} as const
+
 describe('limit Orders kept across reloads (ADR 0017)', () => {
   it('saves a resting Order, its cancel and a Trade-through Fill', async () => {
     const storage = memoryStorage()
@@ -273,19 +325,9 @@ describe('limit Orders kept across reloads (ADR 0017)', () => {
 
     reloaded.trade(limit, live)
     const writes = storage.writes
-    const trade = {
-      kind: 'trade',
-      seq: 2,
-      receivedAt: 0,
-      market: 'BTC-USD',
-      tradeId: 1,
-      price: 9899,
-      size: 1,
-      side: 'buy',
-      time: 1,
-    } as const
-    applyEvent(live, trade)
-    reloaded.apply(trade, live)
+    const through = { ...trade, price: 9899 }
+    applyEvent(live, through)
+    reloaded.apply(through, live)
     await reloaded.saving()
     expect(storage.writes).toBeGreaterThan(writes)
     expect(storage.saved).toMatchObject({ account: { orders: [], nextOrderId: 3 } })

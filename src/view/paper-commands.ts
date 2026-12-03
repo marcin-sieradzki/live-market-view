@@ -1,8 +1,8 @@
-import type { OrderResult, PaperCommand } from '../session/protocol.ts'
+import type { ExitsResult, OrderResult, PaperCommand, PaperResult } from '../session/protocol.ts'
 import { trading } from './trading-bridge.ts'
 
 let nextId = 1
-const waiting = new Map<number, (result: OrderResult) => void>()
+const waiting = new Map<number, (result: PaperResult) => void>()
 
 /** A restarted worker drops what it was asked: those Orders were never placed. */
 export function abandonPaper(): void {
@@ -12,18 +12,20 @@ export function abandonPaper(): void {
   waiting.clear()
 }
 
-/** Sends an Order or a close to the Paper account in the worker (ADR 0017). */
-export function sendPaper(command: PaperCommand): Promise<OrderResult> {
+/** Sends an Order, a cancel, a close or a Position's exits to the Paper account in the worker (ADR 0017). */
+export function sendPaper(command: PaperCommand & { do: 'exits' }): Promise<ExitsResult>
+export function sendPaper(command: Exclude<PaperCommand, { do: 'exits' }>): Promise<OrderResult>
+export function sendPaper(command: PaperCommand): Promise<PaperResult> {
   const post = trading.post
   if (!post) return Promise.resolve({ filled: false, reason: 'The app is still starting.' })
   const id = nextId++
-  const answer = new Promise<OrderResult>((resolve) => waiting.set(id, resolve))
+  const answer = new Promise<PaperResult>((resolve) => waiting.set(id, resolve))
   post({ type: 'paper', id, command })
   return answer
 }
 
 /** The worker's answer to one command. */
-export function settlePaper(id: number, result: OrderResult): void {
+export function settlePaper(id: number, result: PaperResult): void {
   waiting.get(id)?.(result)
   waiting.delete(id)
 }

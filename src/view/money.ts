@@ -25,7 +25,7 @@ const TYPED_PRICE = /^\d{1,12}(\.\d{0,12})?$/
 
 /**
  * A typed price ("101,250.50") as ticks of `increment` (ADR 0011), never through a float; null
- * when it is not a number or not a whole number of ticks.
+ * when it is not a positive price on a tick.
  */
 export function parsePrice(text: string, increment: string): number | null {
   const plain = text.trim().replace(/[$,\s]/g, '')
@@ -39,5 +39,6 @@ export function parsePrice(text: string, increment: string): number | null {
   const step = BigInt(increment.replace('.', ''))
   if (step <= 0n || scaled % step !== 0n) return null
   const ticks = scaled / step
+  if (ticks === 0n) return null
   return ticks > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(ticks)
 }

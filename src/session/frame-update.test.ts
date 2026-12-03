@@ -6,6 +6,7 @@ import {
   createPaperAccount,
   placeLimitOrder,
   placeMarketOrder,
+  setExits,
   valueAccount,
 } from '../market/paper-account.ts'
 
@@ -388,5 +389,28 @@ describe('the Frame update, with the Paper account (ADR 0017)', () => {
     expect(
       updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))?.account?.orders,
     ).toEqual([])
+  })
+
+  it('carries the account when a Take-profit or Stop-loss is set or cleared', () => {
+    const state = createMarketState()
+    applyEvent(state, {
+      kind: 'increments',
+      receivedAt: 0,
+      market: 'BTC-USD',
+      increments: { price: '0.01', size: '0.00000001' },
+    })
+    applyEvent(state, book('BTC-USD', true, [9999, 100_000_000], [10000, 100_000_000]))
+    const account = createPaperAccount()
+    placeMarketOrder(account, state, { market: 'BTC-USD', side: 'buy', size: { usd: 50_000_000 } })
+    const updater = createFrameUpdater()
+    updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))
+    setExits(account, state, { market: 'BTC-USD', takeProfit: 11000, stopLoss: null })
+    expect(
+      updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))?.account?.positions[0],
+    ).toMatchObject({ takeProfit: 11000 })
+    setExits(account, state, { market: 'BTC-USD', takeProfit: 11000, stopLoss: 9000 })
+    expect(
+      updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))?.account?.positions[0],
+    ).toMatchObject({ stopLoss: 9000 })
   })
 })

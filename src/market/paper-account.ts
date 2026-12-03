@@ -40,6 +40,9 @@ export interface Position {
   /** Set aside from the balance for this Position alone. */
   margin: number
   leverage: number
+  /** Ticks: a Trade at or through it closes the Position at market (ADR 0017). Null when unset. */
+  takeProfit: number | null
+  stopLoss: number | null
 }
 
 /** A limit Order waiting for a Trade to print through its price. */
@@ -55,6 +58,9 @@ export interface RestingOrder {
   placedAt: number
   /** The leverage it was placed at: a Position it opens gets it. */
   leverage?: number
+  /** Ticks, set on the Position when it fills and opens or adds to one; null when unset. */
+  takeProfit?: number | null
+  stopLoss?: number | null
   /** Margin and maker fee set aside from the balance until it fills or is cancelled. */
   reserved: number
 }
@@ -75,6 +81,9 @@ export interface MarketOrder {
   size: { usd: number } | { units: number }
   /** 1x to 10x, 1x when left out. It sets a new Position's margin; one added to keeps its own. */
   leverage?: number
+  /** Ticks, set on the Position the Order opens or adds to; none leaves the Position's as they are. */
+  takeProfit?: number | null
+  stopLoss?: number | null
 }
 
 /** A limit Order: a market Order's fields and a price in ticks. */
@@ -93,6 +102,8 @@ export interface OrderValue {
   placedAt: number
   /** The Market's Mid price in ticks, rounded; null while a side of the Book is empty. */
   mid: number | null
+  takeProfit: number | null
+  stopLoss: number | null
 }
 
 export interface FilledResult {
@@ -114,6 +125,14 @@ export interface FilledResult {
   /** Why the left-over part of a crossing limit could not rest. */
   unrested?: string
 }
+/** A Position's Take-profit and Stop-loss, as set or cleared on the Positions tab. */
+export interface Exits {
+  market: MarketId
+  takeProfit: number | null
+  stopLoss: number | null
+}
+
+export type ExitsResult = { set: true } | { set: false; reason: string }
 
 export type OrderResult =
   | FilledResult
@@ -139,11 +158,13 @@ export interface PositionValue {
    * or above for a short); null when no price can reach it, as for an unleveraged long.
    */
   liquidation: number | null
+  takeProfit: number | null
+  stopLoss: number | null
 }
 
 /** A Position the account closed by itself, for the History tab and an announcement. */
 export interface Closed {
-  reason: 'liquidation'
+  reason: 'liquidation' | 'take-profit' | 'stop-loss'
   market: MarketId
   side: PositionSide
   /** Units closed. */
@@ -295,16 +316,22 @@ function fill(
   isolated: boolean,
 ): { result: OrderResult; realised: number; returned: number } {
   const refused = (reason: string) => ({ result: refuse(reason), realised: 0, returned: 0 })
-  const { side, size } = order
-  const data = state.markets[order.market]
+  const { market, side, size } = order
+  const withExits = order.takeProfit != null || order.stopLoss != null
+  const data = state.markets[market]
   if ('usd' in size && size.usd < MIN_ORDER) return refused('An Order must be at least $10.')
   if (!data.increments || data.book.seq < 0) return refused('The Book has not arrived yet.')
   if (data.book.stale) return refused('The Book is Stale: Orders wait until it is rebuilt.')
+  if (withExits) {
+    const twice = twiceMid(state, market)
+    const why = twice === null ? null : badExits(side === 'buy' ? 'long' : 'short', order, twice)
+    if (why) return refused(why)
+  }
   const scale = scaleOf(data.increments)
   const taken = walk(side === 'buy' ? data.book.asks : data.book.bids, size, scale)
   if (taken.exhausted) return refused('The Book is too thin to fill this size.')
   if (taken.units === 0) return refused('This size is smaller than one size increment.')
-  return settle(account, order, taken, scale, TAKER_FEE, isolated)
+  return settle(account, order, taken, scale, TAKER_FEE, isolated, withExits)
 }
 
 interface Settled {
@@ -324,6 +351,8 @@ function settle(
   scale: Scale,
   rate: Rate,
   isolated: boolean,
+  /** A market Order's exits refuse it when it only reduces; a limit Order's are then dropped. */
+  exitsMustOpen = false,
 ): Settled | { result: OrderResult & { filled: false }; realised: 0; returned: 0 } {
   const refused = (reason: string) => ({
     result: refuse(reason),
@@ -342,6 +371,8 @@ function settle(
       : Number(divide(priceUnitsOfFirst(taken.fills, closing) * scale.num, scale.den))
   const openNotional = notional - closeNotional
   const opening = taken.units - closing
+  if (exitsMustOpen && opening === 0)
+    return refused('Take-profit and Stop-loss go with an Order that opens or adds to a Position.')
 
   let balance = account.balance - fee
   let next: Position | undefined = held
@@ -376,7 +407,11 @@ function settle(
           cost: openNotional,
           margin,
           leverage,
+          takeProfit: null,
+          stopLoss: null,
         }
+    if (order.takeProfit != null) next.takeProfit = order.takeProfit
+    if (order.stopLoss != null) next.stopLoss = order.stopLoss
   }
   const returned = balance - account.balance
   account.balance = balance
@@ -425,7 +460,19 @@ function midOf(state: MarketState, market: MarketId): number | null {
 
 function orderValue(order: RestingOrder, state: MarketState): OrderValue {
   const { id, market, side, size, price, placedAt } = order
-  return { id, market, side, size, price, placedAt, mid: midOf(state, market) }
+  const takeProfit = order.takeProfit ?? null
+  const stopLoss = order.stopLoss ?? null
+  return {
+    id,
+    market,
+    side,
+    size,
+    price,
+    placedAt,
+    mid: midOf(state, market),
+    takeProfit,
+    stopLoss,
+  }
 }
 
 /**
@@ -468,6 +515,11 @@ export function placeLimitOrder(
   const notReady = bookRefusal(state, market)
   if (notReady) return refuse(notReady)
   const data = state.markets[market]
+  if (order.takeProfit != null || order.stopLoss != null) {
+    const twice = twiceMid(state, market)
+    const why = twice === null ? null : badExits(side === 'buy' ? 'long' : 'short', order, twice)
+    if (why) return refuse(why)
+  }
   const scale = scaleOf(data.increments!)
   const units =
     'usd' in size
@@ -509,6 +561,8 @@ export function placeLimitOrder(
     size: left,
     price,
     placedAt: at,
+    takeProfit: order.takeProfit ?? null,
+    stopLoss: order.stopLoss ?? null,
     reserved,
   }
   account.balance -= reserved
@@ -532,6 +586,51 @@ function twiceMid(state: MarketState, market: MarketId): bigint | null {
   const bid = book.bids.prices.at(-1)
   const ask = book.asks.prices.at(-1)
   return bid === undefined || ask === undefined ? null : BigInt(bid + ask)
+}
+
+/** Why a Take-profit or Stop-loss cannot be set on a Position of this side now, or null. */
+function badExits(
+  side: PositionSide,
+  exits: { takeProfit?: number | null; stopLoss?: number | null },
+  twice: bigint,
+): string | null {
+  const { takeProfit, stopLoss } = exits
+  const long = side === 'long'
+  const above = (price: number) => 2n * BigInt(price) > twice
+  const below = (price: number) => 2n * BigInt(price) < twice
+  if (takeProfit != null && !(long ? above(takeProfit) : below(takeProfit)))
+    return `A ${side}'s Take-profit must be ${long ? 'above' : 'below'} the Mid price.`
+  if (stopLoss != null && !(long ? below(stopLoss) : above(stopLoss)))
+    return `A ${side}'s Stop-loss must be ${long ? 'below' : 'above'} the Mid price.`
+  return null
+}
+
+/**
+ * Sets or clears the Market's Take-profit and Stop-loss: a Take-profit on the side the Position
+ * gains, a Stop-loss on the side it loses, each judged against the Mid price.
+ */
+export function setExits(account: PaperAccount, state: MarketState, exits: Exits): ExitsResult {
+  const held = account.positions[exits.market]
+  if (!held) return { set: false, reason: `There is no ${exits.market} Position.` }
+  const twice = twiceMid(state, exits.market)
+  if (twice === null && (exits.takeProfit !== null || exits.stopLoss !== null))
+    return { set: false, reason: 'The Book has not arrived yet.' }
+  const why = twice === null ? null : badExits(held.side, exits, twice)
+  if (why) return { set: false, reason: why }
+  held.takeProfit = exits.takeProfit
+  held.stopLoss = exits.stopLoss
+  return { set: true }
+}
+
+/** Which exit a Trade at this price reaches, the Stop-loss first should one Trade reach both. */
+function exitReached(position: Position, price: number): 'take-profit' | 'stop-loss' | null {
+  const long = position.side === 'long'
+  // A Position saved before exits existed has neither field.
+  const tp = position.takeProfit ?? null
+  const sl = position.stopLoss ?? null
+  if (sl !== null && (long ? price <= sl : price >= sl)) return 'stop-loss'
+  if (tp !== null && (long ? price >= tp : price <= tp)) return 'take-profit'
+  return null
 }
 
 /**
@@ -575,35 +674,53 @@ export type AccountEvent = Closed | LimitFill
 
 /**
  * A live market event reaching the account (ADR 0017). A Trade that prints through a resting
- * Order's price (strictly better) fills the whole Order at that price, as maker. A Book change
- * checks its Market's Position for Liquidation at the Mid price, closing it by walking the Book.
- * Nothing happens while the Book is Stale (ADR 0007), so the snapshot that rebuilds it checks again.
+ * Order's price (strictly better) fills the whole Order at that price, as maker, and checks the
+ * Take-profit and Stop-loss at the Trade's price (Trades, not the Mid price). A Book change checks
+ * its Market's Position for Liquidation at the Mid price. An exit or Liquidation closes the
+ * Position by walking the Book. Nothing happens while the Book is Stale (ADR 0007); a close the
+ * Book is too thin for waits: a Liquidation for the next Book change, an exit for the next Trade.
  */
 export function applyMarketEvent(
   account: PaperAccount,
   state: MarketState,
   event: MarketEvent,
 ): AccountEvent[] {
-  if (event.kind === 'trade') return fillThrough(account, state, event)
+  if (event.kind === 'trade')
+    return [...closeOn(account, state, event), ...fillThrough(account, state, event)]
   if (event.kind !== 'book') return []
+  return closeOn(account, state, event)
+}
+
+/** Take-profit and Stop-loss on a Trade, Liquidation on a Book change. */
+function closeOn(
+  account: PaperAccount,
+  state: MarketState,
+  event: MarketEvent & { kind: 'trade' | 'book' },
+): Closed[] {
   const { market } = event
   const position = account.positions[market]
   const data = state.markets[market]
   if (!position || !data.increments || data.book.stale) return []
-  const twice = twiceMid(state, market)
-  if (twice === null || !belowMaintenance(position, twice, scaleOf(data.increments))) return []
+  let reason: Closed['reason'] | null
+  if (event.kind === 'trade') reason = exitReached(position, event.price)
+  else {
+    const twice = twiceMid(state, market)
+    const below = twice !== null && belowMaintenance(position, twice, scaleOf(data.increments))
+    reason = below ? 'liquidation' : null
+  }
+  if (!reason) return []
   const side = position.side === 'long' ? 'sell' : 'buy'
   const { result, realised, returned } = fill(
     account,
     state,
     { market, side, size: { units: position.size } },
-    true,
+    // Only a Liquidation keeps a loss past the margin off the balance, as a manual close does not.
+    reason === 'liquidation',
   )
-  // A Book too thin to take it all leaves the Position for the next Book change.
   if (!result.filled) return []
   return [
     {
-      reason: 'liquidation',
+      reason,
       market,
       side: position.side,
       size: result.size,
@@ -686,6 +803,8 @@ export function valueAccount(account: PaperAccount, state: MarketState): Account
       margin: position.margin,
       unrealised: pnl,
       liquidation,
+      takeProfit: position.takeProfit ?? null,
+      stopLoss: position.stopLoss ?? null,
     })
   }
   for (const order of account.orders) held += order.reserved
