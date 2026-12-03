@@ -313,6 +313,8 @@ export function createChart() {
     slots: 0,
   }
   let visible = 0
+  /** Markets whose Candles a restarted worker sends again from the start. */
+  const resetPending = new Set<MarketId>()
 
   return {
     /** Candles drawn on the last base redraw, for the status bar. */
@@ -320,10 +322,19 @@ export function createChart() {
 
     apply(market: MarketId, change: MarketChange): void {
       if (!change.candles) return
+      // The old Candles stay on screen until the new worker's first ones replace them all.
+      if (resetPending.delete(market)) {
+        for (const interval of INTERVALS) mirrors[market][interval] = createCandleMirror()
+      }
       for (const interval of INTERVALS) {
         const candles = change.candles[interval]
         if (candles) mergeCandles(mirrors[market][interval], candles)
       }
+    },
+
+    /** A restarted worker sends every Candle again, backfill included (ADR 0007). */
+    reset(): void {
+      for (const market of MARKETS) resetPending.add(market)
     },
 
     total(market: MarketId, interval: Interval): number {

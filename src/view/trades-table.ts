@@ -57,8 +57,20 @@ export function attachTradesTable(table: HTMLTableElement | null): void {
   changed = true
 }
 
+/** Markets whose Trades a restarted worker sends again from its own start. */
+const resetPending = new Set<MarketId>()
+
+/** After a worker restart, the old Trades stay listed until the new worker's first ones arrive. */
+export function resetTrades(): void {
+  for (const market of MARKETS) resetPending.add(market)
+}
+
 /** Keeps the Trades a Frame update sent, oldest first. */
 export function applyTrades(market: MarketId, trades: readonly Trade[]): void {
+  if (trades.length > 0 && resetPending.delete(market)) {
+    mirrors[market] = { items: new Array<Trade | undefined>(TRADE_ROWS), total: 0 }
+    for (const c of cells) c.shown = -2
+  }
   const mirror = mirrors[market]
   for (const trade of trades) {
     mirror.items[mirror.total % TRADE_ROWS] = trade

@@ -21,6 +21,8 @@ export interface Book {
   asks: BookSide
   /** Sequence number of the last Book event applied, for the Gap check (ADR 0007). */
   seq: number
+  /** May be wrong after a Gap or a lost connection, until the next snapshot (ADR 0007). */
+  stale: boolean
 }
 
 function createSide(sign: 1 | -1): BookSide {
@@ -28,7 +30,7 @@ function createSide(sign: 1 | -1): BookSide {
 }
 
 export function createBook(): Book {
-  return { bids: createSide(1), asks: createSide(-1), seq: -1 }
+  return { bids: createSide(1), asks: createSide(-1), seq: -1, stale: false }
 }
 
 /** Replaces a side with a snapshot's flat `[price, size, …]`, sorting once. */

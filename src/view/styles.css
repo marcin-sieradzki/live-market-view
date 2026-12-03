@@ -136,6 +136,17 @@ body {
   padding: 0;
 }
 
+/* A Stale Book (ADR 0007) turns grey, bars and all, until a fresh snapshot rebuilds it. */
+[data-stale='true'] .book-asks,
+[data-stale='true'] .book-bids {
+  --bar: color-mix(in srgb, var(--mut) 14%, transparent);
+  --side: var(--mut);
+}
+
+[data-stale='true'] .book-row td {
+  color: var(--mut);
+}
+
 /* The last-price pill tints in the direction of each new trade price; the frame loop writes only
    --tint, 1 fading to 0, and data-tick. */
 .price-pill {

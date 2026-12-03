@@ -48,7 +48,7 @@ A missing message in the Feed, detected by its sequence number. A Gap makes the 
 The state of a Book that may be wrong because of a Gap or a lost connection, until it is rebuilt from a fresh snapshot.
 
 **Connection state**:
-Live, reconnecting, stale or offline, as shown in the top bar.
+Connecting, live, stale, reconnecting or offline, as shown in the top bar.
 
 ### Recording and replay
 

@@ -60,6 +60,8 @@ export interface MarketChange {
   /** Sent whenever a Trade changed them. */
   stats?: SessionStats
   book?: BookChange
+  /** The Book's Stale flag, when it changed (ADR 0007). */
+  stale?: boolean
   /**
    * Only while the Trades tab is open, for both Markets: the Trades since the last Frame update,
    * oldest first, at most the newest `TRADE_ROWS`.
@@ -82,6 +84,8 @@ export interface FrameStats {
 /** What changed since the last Frame update; the worker sends this and nothing else (ADR 0010). */
 export interface FrameUpdate {
   connection?: ConnectionState
+  /** Gaps in the Feed since the last Frame update, when there were any. */
+  gaps?: number
   markets: Partial<Record<MarketId, MarketChange>>
   /** Absent when nothing was received since the last Frame update. */
   stats?: FrameStats
@@ -90,6 +94,7 @@ export interface FrameUpdate {
 interface Sent {
   increments: Increments | null
   lastPrice: number | null
+  stale: boolean
   stats: SessionStats
   tradesSeen: number
   /** The depth last sent; null when the view must be sent it whole again. */
@@ -149,12 +154,14 @@ function candleChange(series: CandleSeries, sent: CandlesSent): Candle[] | null 
 
 export function createFrameUpdater() {
   let connection: ConnectionState = 'offline'
+  let gaps = 0
   const sent = {} as Record<MarketId, Sent>
   const candlesSent = {} as Record<MarketId, Record<Interval, CandlesSent>>
   for (const market of MARKETS) {
     sent[market] = {
       increments: null,
       lastPrice: null,
+      stale: false,
       stats: { open: null, high: null, low: null, volume: 0 },
       tradesSeen: 0,
       depth: null,
@@ -179,6 +186,11 @@ export function createFrameUpdater() {
       if (state.connection !== connection) {
         connection = state.connection
         update.connection = connection
+        changed = true
+      }
+      if (state.gaps !== gaps) {
+        update.gaps = state.gaps - gaps
+        gaps = state.gaps
         changed = true
       }
       for (const market of MARKETS) {
@@ -223,6 +235,10 @@ export function createFrameUpdater() {
           change.lastPrice = data.lastPrice
           marketChanged = true
         }
+        if (data.book.stale !== last.stale) {
+          change.stale = data.book.stale
+          marketChanged = true
+        }
         const bids = changedRows(data.book.bids, last.bids)
         const asks = changedRows(data.book.asks, last.asks)
         if (bids.length > 0 || asks.length > 0) {
@@ -239,6 +255,7 @@ export function createFrameUpdater() {
         if (!marketChanged) continue
         last.increments = data.increments
         last.lastPrice = data.lastPrice
+        last.stale = data.book.stale
         update.markets[market] = change
         changed = true
       }

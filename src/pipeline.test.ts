@@ -15,6 +15,9 @@ const runAtOnce: Schedule = (run) => {
   return () => {}
 }
 
+/** The adapter's watchdog and reconnect never fire: the fixture plays at once, then ends. */
+const never: Schedule = () => () => {}
+
 describe('the fixture Recording, from the Feed through the Session', () => {
   it('ends with each Market’s last price at its last Trade and its Book rows at the top 16, each sent once', async () => {
     const session = createSession()
@@ -22,10 +25,7 @@ describe('the fixture Recording, from the Feed through the Session', () => {
     startFeed(
       {
         connect: (handlers) =>
-          connectFixture(
-            fixture,
-            runAtOnce,
-          )({
+          connectFixture(fixture, { schedule: runAtOnce, now: () => 0 })({
             ...handlers,
             close: () => {
               handlers.close()
@@ -34,6 +34,8 @@ describe('the fixture Recording, from the Feed through the Session', () => {
           }),
         increments: FALLBACK_INCREMENTS,
         now: () => 0,
+        schedule: never,
+        random: () => 0,
       },
       session.receive,
     )

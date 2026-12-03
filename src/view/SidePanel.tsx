@@ -82,7 +82,11 @@ export function SidePanel() {
   const panel = useUi((s) => s.panel)
   const setPanel = useUi((s) => s.setPanel)
   return (
-    <section className="flex min-h-[480px] shrink-0 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel md:min-h-0 md:w-[330px]">
+    <section
+      data-book-panel=""
+      data-stale="false"
+      className="group/side flex min-h-[480px] shrink-0 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel md:min-h-0 md:w-[330px]"
+    >
       <Tabs
         value={panel}
         onValueChange={(value) => {
@@ -98,6 +102,12 @@ export function SidePanel() {
               className="side-tab h-9 flex-1 border-0 bg-transparent text-[14px] font-medium text-mut shadow-[inset_0_-1px_0_var(--hair)] hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 data-[selected]:text-fg"
             >
               {LABELS[id]}
+              {id === 'book' && (
+                // Shown by the frame loop's `data-stale` (ADR 0007); part of the tab's name.
+                <span className="font-number ms-2 hidden rounded-[5px] border border-down px-1.5 align-[1px] text-[10.5px] tracking-[0.07em] text-down uppercase group-data-[stale=true]/side:inline">
+                  Stale
+                </span>
+              )}
             </TabsTab>
           ))}
         </TabsList>
