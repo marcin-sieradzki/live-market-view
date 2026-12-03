@@ -7,6 +7,7 @@ import { MARKETS, type MarketId } from '../session/protocol.ts'
 import { cn } from './cn.ts'
 import { attachConnectionLabel } from './frame-loop.ts'
 import { attachTopBarStats } from './top-bar.ts'
+import { GitHubLink } from './GitHubLink.tsx'
 import { ThemeToggle } from './ThemeToggle.tsx'
 import { useUi } from './ui-store.ts'
 
@@ -100,7 +101,10 @@ export function TopBar() {
           offline
         </span>
       </div>
-      <ThemeToggle className="ms-auto" />
+      <div className="ms-auto flex items-center gap-2">
+        <ThemeToggle />
+        <GitHubLink />
+      </div>
     </header>
   )
 }
