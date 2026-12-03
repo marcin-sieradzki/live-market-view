@@ -169,6 +169,15 @@ self.onmessage = (message: MessageEvent<ToWorker>) => {
     case 'replay':
       session.command(data.command)
       break
+    case 'paper': {
+      // Stress mode plays a Recording through the live state: nothing there is the real Market.
+      const result =
+        feed.feed === 'stress'
+          ? ({ filled: false, reason: 'Trading is off in Stress mode.' } as const)
+          : session.trade(data.command)
+      post({ type: 'paper', id: data.id, result })
+      break
+    }
     case 'export':
       void exportRecording()
       break

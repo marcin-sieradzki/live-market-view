@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { applyEvent, createMarketState, type MarketEvent } from '../market/market-state.ts'
 import { createFrameUpdater, type Wanted } from './frame-update.ts'
+import { createPaperAccount, placeMarketOrder, valueAccount } from '../market/paper-account.ts'
 
 let seq = 0
 function trade(market: 'BTC-USD' | 'ETH-USD', price: number, time: number): MarketEvent {
@@ -312,5 +313,44 @@ describe('the Frame update, when the Books go Stale (ADR 0007)', () => {
     expect(update?.gaps).toBeUndefined()
     expect(update?.markets['ETH-USD']?.stale).toBe(false)
     expect(update?.markets['BTC-USD']).toBeUndefined()
+  })
+})
+
+describe('the Frame update, with the Paper account (ADR 0017)', () => {
+  const BOOK_TAB: Wanted = { market: 'BTC-USD', panel: 'book' }
+
+  it('carries the account only when it changed since the last Frame', () => {
+    const state = createMarketState()
+    applyEvent(state, {
+      kind: 'increments',
+      receivedAt: 0,
+      market: 'BTC-USD',
+      increments: { price: '0.01', size: '0.00000001' },
+    })
+    applyEvent(state, book('BTC-USD', true, [9999, 100_000_000], [10000, 100_000_000]))
+    const account = createPaperAccount()
+    const updater = createFrameUpdater()
+    const first = updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))
+    expect(first?.account).toEqual({
+      balance: 10_000_000_000,
+      equity: 10_000_000_000,
+      unrealised: 0,
+      positions: [],
+    })
+    expect(updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))).toBeNull()
+
+    placeMarketOrder(account, state, { market: 'BTC-USD', side: 'buy', size: { usd: 50_000_000 } })
+    expect(
+      updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))?.account?.positions,
+    ).toHaveLength(1)
+
+    // The bid moves: the Mid price and the unrealised P&L with it.
+    applyEvent(state, book('BTC-USD', false, [9999, 0, 9990, 100_000_000], []))
+    const moved = updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))
+    expect(moved?.account?.unrealised).toBe(-25_000)
+    applyEvent(state, book('ETH-USD', true, [10, 1], [11, 1]))
+    expect(
+      updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))?.account,
+    ).toBeUndefined()
   })
 })

@@ -1,0 +1,193 @@
+import { Button } from '@ui-sdk/react/button'
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from '@ui-sdk/react/segmented-control'
+import { useId, useState, type FormEvent } from 'react'
+import { MIN_ORDER, type MarketId, type OrderResult, type OrderSide } from '../session/protocol.ts'
+import { attachAccount, incrementsFor } from './account-panel.ts'
+import { cn } from './cn.ts'
+import { formatMoney, formatUnits, formatUnitsTo, parseMoney } from './format.ts'
+import { sendPaper } from './paper-commands.ts'
+import { useUi } from './ui-store.ts'
+
+const BASE: Record<MarketId, string> = { 'BTC-USD': 'BTC', 'ETH-USD': 'ETH' }
+const LABEL = 'font-number text-[10px] tracking-[0.12em] text-mut uppercase'
+const SIGNED = 'data-[sign=up]:text-up data-[sign=down]:text-down'
+
+function isSide(value: string | null): value is OrderSide {
+  return value === 'buy' || value === 'sell'
+}
+
+/** What the person reads after placing: the Fill, or why nothing happened. */
+function describe(result: OrderResult): { text: string; kind: 'done' | 'block' } {
+  if (!result.filled) return { text: result.reason, kind: 'block' }
+  const steps = incrementsFor(result.market)
+  const verb = result.side === 'buy' ? 'Bought' : 'Sold'
+  if (!steps) return { text: `${verb} for ${formatMoney(result.notional)}.`, kind: 'done' }
+  const size = formatUnitsTo(result.size, steps.size, 5)
+  const price = formatUnits(result.price, steps.price)
+  const levels = result.levels === 1 ? '1 Level' : `${result.levels} Levels`
+  return {
+    text: `${verb} ${size} ${BASE[result.market]} at ${price} across ${levels}, fee ${formatMoney(result.fee)}.`,
+    kind: 'done',
+  }
+}
+
+/** The Paper account at the top of the ticket column (layout T2); the frame loop writes it. */
+function AccountHeader() {
+  return (
+    <div
+      ref={attachAccount}
+      className="flex flex-col gap-2 p-3 shadow-[inset_0_-1px_0_var(--hair)]"
+    >
+      <h2 className={cn(LABEL, 'm-0 font-normal')}>Paper account · equity</h2>
+      <p
+        data-account="equity"
+        className="font-figure m-0 text-[26px] leading-8 font-semibold tabular-nums"
+      >
+        —
+      </p>
+      <dl className="m-0 grid grid-cols-2 gap-2">
+        <div className="flex flex-col gap-0.5">
+          <dt className={LABEL}>Balance</dt>
+          <dd data-account="balance" className="font-number m-0 text-[12px] tabular-nums">
+            —
+          </dd>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <dt className={LABEL}>Unrealised P&amp;L</dt>
+          <dd
+            data-account="unrealised"
+            className={cn('font-number m-0 text-[12px] tabular-nums', SIGNED)}
+          >
+            —
+          </dd>
+        </div>
+      </dl>
+    </div>
+  )
+}
+
+/** A minimal market Order ticket: side and size in USD; inputs are UI state (ADR 0016). */
+function Ticket() {
+  const market = useUi((s) => s.market)
+  const [side, setSide] = useState<OrderSide>('buy')
+  const [size, setSize] = useState('')
+  const [note, setNote] = useState<{ text: string; kind: 'done' | 'block' } | null>(null)
+  const [placing, setPlacing] = useState(false)
+  const base = BASE[market]
+  const sizeId = useId()
+
+  const place = async (event: FormEvent) => {
+    event.preventDefault()
+    if (placing) return
+    const usd = parseMoney(size)
+    if (usd === null) {
+      setNote({ text: 'Type a size in USD, such as 250.', kind: 'block' })
+      return
+    }
+    if (usd < MIN_ORDER) {
+      setNote({ text: 'An Order must be at least $10.', kind: 'block' })
+      return
+    }
+    setPlacing(true)
+    const result = await sendPaper({ do: 'order', market, side, size: { usd } })
+    setPlacing(false)
+    setNote(describe(result))
+  }
+
+  return (
+    <form
+      onSubmit={place}
+      className="flex flex-col gap-2.5 p-3"
+      aria-label={`${base} market Order`}
+    >
+      <SegmentedControl
+        aria-label="Side"
+        value={side}
+        onValueChange={(value) => {
+          if (isSide(value)) setSide(value)
+        }}
+        className="grid grid-cols-2 rounded-[11px] border-hair bg-raise p-[3px]"
+      >
+        <SegmentedControlIndicator
+          className={cn('rounded-[8px] border-0', side === 'buy' ? 'bg-up' : 'bg-down')}
+        />
+        <SegmentedControlItem
+          value="buy"
+          className="h-8 text-[14px] font-semibold text-mut data-checked:text-panel"
+        >
+          Buy / Long
+        </SegmentedControlItem>
+        <SegmentedControlItem
+          value="sell"
+          className="h-8 text-[14px] font-semibold text-mut data-checked:text-panel"
+        >
+          Sell / Short
+        </SegmentedControlItem>
+      </SegmentedControl>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={sizeId} className={LABEL}>
+          Size
+        </label>
+        <div className="relative flex">
+          <input
+            id={sizeId}
+            value={size}
+            onChange={(event) => setSize(event.target.value)}
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="1,000"
+            className="font-number h-[34px] w-full min-w-0 rounded-[9px] border-0 bg-raise ps-2.5 pe-12 text-[13px] text-fg shadow-[inset_0_0_0_1px_var(--hair)] placeholder:text-mut"
+          />
+          <span className="font-number pointer-events-none absolute end-2.5 top-0 flex h-[34px] items-center text-[11.5px] text-mut">
+            USD
+          </span>
+        </div>
+      </div>
+      <p className="m-0 text-[12px] leading-[1.35] text-mut">
+        Fills at once against the live Book, Level by Level, at 1x. Fee 0.05%.
+      </p>
+      <Button
+        type="submit"
+        disabled={placing}
+        className={cn(
+          'h-10 rounded-[11px] border-0 text-[14px] font-semibold',
+          side === 'buy' ? 'bg-up text-panel' : 'bg-down text-panel',
+        )}
+      >
+        {side === 'buy' ? 'Buy / Long' : 'Sell / Short'} {base}
+      </Button>
+      <p
+        data-kind={note?.kind}
+        className="m-0 min-h-[17px] text-[12px] leading-[1.35] text-mut data-[kind=block]:text-down data-[kind=done]:text-fg"
+      >
+        {note?.text}
+      </p>
+      <div
+        ref={attachAccount}
+        className="font-number flex justify-between text-[12px] text-mut tabular-nums"
+      >
+        <span>Available</span>
+        <span data-account="balance" className="text-fg">
+          —
+        </span>
+      </div>
+    </form>
+  )
+}
+
+/** Layout T2's ticket column (ADR 0017): the Paper account above a market Order ticket. */
+export function TicketColumn() {
+  return (
+    <section
+      aria-label="Order ticket"
+      className="flex min-h-0 flex-col overflow-auto rounded-[10px] border border-hair bg-panel lg:col-start-3 lg:row-span-2 lg:row-start-1"
+    >
+      <AccountHeader />
+      <Ticket />
+    </section>
+  )
+}

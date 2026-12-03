@@ -1,0 +1,298 @@
+import { describe, expect, it } from 'vitest'
+import {
+  applyEvent,
+  createMarketState,
+  type MarketEvent,
+  type MarketState,
+} from './market-state.ts'
+import {
+  closePosition,
+  createPaperAccount,
+  placeMarketOrder,
+  valueAccount,
+  STARTING_BALANCE,
+} from './paper-account.ts'
+
+/** Money is in millionths of a dollar. */
+const usd = (dollars: number) => Math.round(dollars * 1_000_000)
+/** BTC-USD ticks are 0.01 and size units 0.00000001 BTC. */
+const BTC = 100_000_000
+
+let seq = 0
+function bookOf(bids: number[], asks: number[]): MarketState {
+  const state = createMarketState()
+  const events: MarketEvent[] = [
+    {
+      kind: 'increments',
+      receivedAt: 0,
+      market: 'BTC-USD',
+      increments: { price: '0.01', size: '0.00000001' },
+    },
+    {
+      kind: 'book',
+      seq: ++seq,
+      receivedAt: 0,
+      market: 'BTC-USD',
+      snapshot: true,
+      bids,
+      asks,
+    },
+  ]
+  for (const event of events) applyEvent(state, event)
+  return state
+}
+
+/** Bid 99.99 and ask 100.00, one BTC at each, and more further out. */
+const tight = () =>
+  bookOf([9999, BTC, 9998, BTC, 9990, 10 * BTC], [10000, BTC, 10001, BTC, 10010, 10 * BTC])
+
+describe('the Paper account', () => {
+  it('starts with $10,000 and nothing open', () => {
+    const value = valueAccount(createPaperAccount(), tight())
+    expect(STARTING_BALANCE).toBe(usd(10_000))
+    expect(value).toEqual({
+      balance: usd(10_000),
+      equity: usd(10_000),
+      unrealised: 0,
+      positions: [],
+    })
+  })
+
+  it('fills a small market buy at the best ask and pays the 0.05% taker fee', () => {
+    const account = createPaperAccount()
+    const result = placeMarketOrder(account, tight(), {
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: usd(50) },
+    })
+    // $50 at 100.00 is 0.5 BTC; the fee is 0.05% of $50, 2.5 cents.
+    expect(result).toEqual({
+      filled: true,
+      market: 'BTC-USD',
+      side: 'buy',
+      size: BTC / 2,
+      price: 10000,
+      notional: usd(50),
+      fee: usd(0.025),
+      levels: 1,
+    })
+    const value = valueAccount(account, tight())
+    expect(value.balance).toBe(usd(10_000 - 50 - 0.025))
+    expect(value.positions).toEqual([
+      {
+        market: 'BTC-USD',
+        side: 'long',
+        size: BTC / 2,
+        leverage: 1,
+        entry: 10000,
+        // Mid 99.995 rounds to 100.00 on screen; P&L uses it exactly: 0.5 × −0.005.
+        mid: 10000,
+        margin: usd(50),
+        unrealised: usd(-0.0025),
+      },
+    ])
+    expect(value.unrealised).toBe(usd(-0.0025))
+    expect(value.equity).toBe(usd(10_000 - 0.025 - 0.0025))
+  })
+
+  it('walks the Book Level by Level, paying slippage on size', () => {
+    const account = createPaperAccount()
+    // $250.06: 1 BTC at 100.00, 1 BTC at 100.01, then 0.5 BTC at 100.10.
+    const result = placeMarketOrder(account, tight(), {
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: usd(250.06) },
+    })
+    expect(result).toMatchObject({
+      filled: true,
+      size: 2.5 * BTC,
+      notional: usd(250.06),
+      levels: 3,
+    })
+    // Average 100.024 rounds to the tick on screen.
+    expect(valueAccount(account, tight()).positions[0]?.entry).toBe(10002)
+  })
+
+  it('rounds a USD size down to the size increment, never spending more than asked', () => {
+    const account = createPaperAccount()
+    const state = bookOf([9999, BTC], [30000, 10 * BTC])
+    // $10 at 300.00 is 0.0333… BTC: 3,333,333 units, $9.999999.
+    const result = placeMarketOrder(account, state, {
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: usd(10) },
+    })
+    expect(result).toMatchObject({ size: 3_333_333, notional: 9_999_999 })
+  })
+
+  it('sells short into the bids', () => {
+    const account = createPaperAccount()
+    const result = placeMarketOrder(account, tight(), {
+      market: 'BTC-USD',
+      side: 'sell',
+      size: { usd: usd(99.99) },
+    })
+    expect(result).toMatchObject({ filled: true, size: BTC, price: 9999, notional: usd(99.99) })
+    expect(valueAccount(account, tight()).positions[0]).toMatchObject({
+      side: 'short',
+      size: BTC,
+      margin: usd(99.99),
+      // Mid 99.995 against entry 99.99: a short is down half a cent.
+      unrealised: usd(-0.005),
+    })
+  })
+
+  it('adds to a Position, its entry the average of both Fills', () => {
+    const account = createPaperAccount()
+    placeMarketOrder(account, tight(), { market: 'BTC-USD', side: 'buy', size: { usd: usd(100) } })
+    const higher = bookOf([10099, BTC], [10100, 10 * BTC])
+    placeMarketOrder(account, higher, { market: 'BTC-USD', side: 'buy', size: { usd: usd(101) } })
+    const value = valueAccount(account, higher)
+    expect(value.positions).toHaveLength(1)
+    // 1 BTC at 100.00 and 1 BTC at 101.00: entry 100.50, margin $201.
+    expect(value.positions[0]).toMatchObject({ size: 2 * BTC, entry: 10050, margin: usd(201) })
+    expect(value.balance).toBe(usd(10_000 - 201 - 0.05 - 0.0505))
+  })
+
+  it('closes a Position at market, returning its margin and realising P&L after fees', () => {
+    const account = createPaperAccount()
+    placeMarketOrder(account, tight(), { market: 'BTC-USD', side: 'buy', size: { usd: usd(100) } })
+    const up = bookOf([10500, 10 * BTC], [10501, BTC])
+    const result = closePosition(account, up, 'BTC-USD')
+    expect(result).toMatchObject({ filled: true, side: 'sell', size: BTC, notional: usd(105) })
+    const value = valueAccount(account, up)
+    expect(value.positions).toEqual([])
+    // +$5 on the price, less $0.05 to open and $0.0525 to close.
+    expect(value.balance).toBe(usd(10_000 + 5 - 0.05 - 0.0525))
+    expect(value.equity).toBe(value.balance)
+  })
+
+  it('closes a short by buying it back', () => {
+    const account = createPaperAccount()
+    placeMarketOrder(account, tight(), {
+      market: 'BTC-USD',
+      side: 'sell',
+      size: { usd: usd(99.99) },
+    })
+    const down = bookOf([9000, BTC], [9001, 10 * BTC])
+    expect(closePosition(account, down, 'BTC-USD')).toMatchObject({ side: 'buy', size: BTC })
+    // Sold at 99.99, bought back at 90.01: +$9.98, less $0.049995 and $0.045005 in fees.
+    expect(valueAccount(account, down).balance).toBe(usd(10_000 + 9.98 - 0.049995 - 0.045005))
+  })
+
+  it('reduces a Position with a smaller Order on the other side, and flips with a larger one', () => {
+    const account = createPaperAccount()
+    const deep = bookOf([9999, 10 * BTC], [10000, 10 * BTC])
+    placeMarketOrder(account, deep, { market: 'BTC-USD', side: 'buy', size: { usd: usd(100) } })
+    placeMarketOrder(account, deep, { market: 'BTC-USD', side: 'sell', size: { usd: usd(49.995) } })
+    expect(valueAccount(account, deep).positions[0]).toMatchObject({
+      side: 'long',
+      size: BTC / 2,
+      margin: usd(50),
+      entry: 10000,
+    })
+    // 1.5 BTC: half closes the long, one opens a short.
+    placeMarketOrder(account, deep, {
+      market: 'BTC-USD',
+      side: 'sell',
+      size: { usd: usd(149.985) },
+    })
+    expect(valueAccount(account, deep).positions[0]).toMatchObject({
+      side: 'short',
+      size: BTC,
+      entry: 9999,
+      margin: usd(99.99),
+    })
+  })
+
+  it('refuses an Order under $10, one it cannot afford, and one the Book is too thin for', () => {
+    const account = createPaperAccount()
+    const deep = bookOf([9999, 1000 * BTC], [10000, 1000 * BTC])
+    const order = (dollars: number) =>
+      placeMarketOrder(account, deep, {
+        market: 'BTC-USD',
+        side: 'buy',
+        size: { usd: usd(dollars) },
+      })
+    expect(order(9.99)).toEqual({ filled: false, reason: 'An Order must be at least $10.' })
+    expect(order(10_000)).toEqual({
+      filled: false,
+      reason: 'This Order needs more than the available balance.',
+    })
+    const thin = bookOf([9999, BTC], [10000, BTC])
+    expect(
+      placeMarketOrder(account, thin, { market: 'BTC-USD', side: 'buy', size: { usd: usd(500) } }),
+    ).toEqual({ filled: false, reason: 'The Book is too thin to fill this size.' })
+    expect(valueAccount(account, tight()).balance).toBe(usd(10_000))
+  })
+
+  it('refuses a market Order while the Book is Stale or not yet received', () => {
+    const account = createPaperAccount()
+    const state = tight()
+    applyEvent(state, { kind: 'stale', receivedAt: 1, reason: 'gap' })
+    const buy = { market: 'BTC-USD', side: 'buy', size: { usd: usd(50) } } as const
+    expect(placeMarketOrder(account, state, buy)).toEqual({
+      filled: false,
+      reason: 'The Book is Stale: Orders wait until it is rebuilt.',
+    })
+    expect(placeMarketOrder(account, createMarketState(), buy)).toEqual({
+      filled: false,
+      reason: 'The Book has not arrived yet.',
+    })
+  })
+
+  it('keeps money exact over a thousand round trips', () => {
+    const account = createPaperAccount()
+    const state = bookOf([9999, 10 * BTC], [10000, 10 * BTC])
+    for (let i = 0; i < 1000; i += 1) {
+      placeMarketOrder(account, state, { market: 'BTC-USD', side: 'buy', size: { usd: usd(10) } })
+      closePosition(account, state, 'BTC-USD')
+    }
+    // Each trip: $0.001 of Spread, $0.005 to open and $0.0049995 to close, rounded to $0.005.
+    expect(valueAccount(account, state).balance).toBe(usd(10_000 - 11))
+  })
+
+  it('walks a real-sized Book with outlier prices and sizes past 2^32 exactly', () => {
+    const state = createMarketState()
+    applyEvent(state, {
+      kind: 'increments',
+      receivedAt: 0,
+      market: 'BTC-USD',
+      increments: { price: '0.01', size: '0.00000001' },
+    })
+    // As the Recording tests' real-shaped Book: 18,000 Levels a side about 56,150.00, a tenth of
+    // them past 2^32 size units (42.9 BTC), and asks at 30,000,000.00 and 37,917,019.58.
+    const mid = 5_615_000
+    const bids: number[] = []
+    const asks: number[] = []
+    for (let i = 1; i <= 18_000; i += 1) {
+      const size = i % 10 === 0 ? 4_500_000_000 + i : 9_000_000 + i
+      bids.push(mid - i, size)
+      asks.push(mid + i, size)
+    }
+    asks.push(3_000_000_000, 100, 3_791_701_958, 5_000)
+    applyEvent(state, {
+      kind: 'book',
+      seq: ++seq,
+      receivedAt: 0,
+      market: 'BTC-USD',
+      snapshot: true,
+      bids,
+      asks,
+    })
+    const account = createPaperAccount()
+    const result = placeMarketOrder(account, state, {
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: usd(9_000) },
+    })
+    expect(result.filled).toBe(true)
+    if (!result.filled) return
+    expect(result.notional).toBeLessThanOrEqual(usd(9_000))
+    expect(result.notional).toBeGreaterThan(usd(8_999.99))
+    closePosition(account, state, 'BTC-USD')
+    const value = valueAccount(account, state)
+    expect(Number.isSafeInteger(value.balance)).toBe(true)
+    expect(value.balance).toBeLessThan(usd(10_000))
+  })
+})

@@ -1,4 +1,17 @@
-import { applyEvent, createMarketState, type MarketEvent } from '../market/market-state.ts'
+import {
+  applyEvent,
+  createMarketState,
+  type MarketEvent,
+  type MarketId,
+} from '../market/market-state.ts'
+import {
+  closePosition,
+  createPaperAccount,
+  placeMarketOrder,
+  valueAccount,
+  type MarketOrder,
+  type OrderResult,
+} from '../market/paper-account.ts'
 import {
   createFrameUpdater,
   type FrameUpdate,
@@ -30,6 +43,9 @@ export type ReplayCommand =
   | { do: 'step'; by: number }
   | { do: 'live' }
 
+/** What the ticket and the Positions tab ask of the Paper account (ADR 0017). */
+export type PaperCommand = ({ do: 'order' } & MarketOrder) | { do: 'close'; market: MarketId }
+
 export interface SessionOptions {
   /** The clock receive times are stamped with; Replay is paced by it (ADR 0013). */
   now?: () => number
@@ -42,6 +58,8 @@ export interface SessionOptions {
  */
 export function createSession({ now = Date.now }: SessionOptions = {}) {
   const live = createMarketState()
+  // Trades on the live Feed only: Replay never feeds it (ADR 0017).
+  const paper = createPaperAccount()
   const recording = createRecording()
   const received = { messages: 0, events: 0 }
   let updater = createFrameUpdater()
@@ -147,6 +165,12 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
           break
       }
     },
+    /** An Order or a close, filled against the live Book whatever the view shows. */
+    trade(command: PaperCommand): OrderResult {
+      if (command.do === 'close') return closePosition(paper, live, command.market)
+      const { market, side, size } = command
+      return placeMarketOrder(paper, live, { market, side, size })
+    },
     /** The Recording's window as a file (ADR 0005), with the Candles from before it. */
     exportRecording(): Promise<Uint8Array> {
       return encodeRecording(recording, live)
@@ -160,7 +184,12 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
     /** What changed since the last pull, for the tab and Market the view shows. */
     takeFrameUpdate(wanted?: Wanted): FrameUpdate | null {
       advance()
-      let update = updater.take(replay ? replay.state : live, received, wanted)
+      let update = updater.take(
+        replay ? replay.state : live,
+        received,
+        wanted,
+        valueAccount(paper, live),
+      )
       received.messages = 0
       received.events = 0
       const next = clock()

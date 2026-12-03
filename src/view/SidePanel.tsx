@@ -85,7 +85,7 @@ export function SidePanel() {
     <section
       data-book-panel=""
       data-stale="false"
-      className="group/side flex min-h-[480px] shrink-0 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel md:min-h-0 md:w-[330px]"
+      className="group/side flex min-h-[480px] shrink-0 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel lg:min-h-0"
     >
       <Tabs
         value={panel}
