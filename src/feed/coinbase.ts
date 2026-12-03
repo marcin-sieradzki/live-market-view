@@ -10,10 +10,22 @@ interface RawTrade {
   side: string
 }
 
+interface RawLevel {
+  side: string
+  price_level: string
+  new_quantity: string
+}
+
 interface RawMessage {
   channel: string
   sequence_num: number
-  events: { trades?: RawTrade[]; heartbeat_counter?: number }[]
+  events: {
+    type?: string
+    product_id?: string
+    updates?: RawLevel[]
+    trades?: RawTrade[]
+    heartbeat_counter?: number
+  }[]
 }
 
 function byExchangeTime(a: MarketEvent, b: MarketEvent): number {
@@ -48,6 +60,29 @@ export function parseMessage(
       }
     }
     out.sort(byExchangeTime)
+  }
+  if (message.channel === 'l2_data') {
+    for (const event of message.events) {
+      if (!isMarketId(event.product_id)) continue
+      const market = event.product_id
+      const { price, size } = increments[market]
+      const bids: number[] = []
+      const asks: number[] = []
+      // A BTC-USD snapshot holds about 36,000 Levels: one pass, no intermediate objects.
+      for (const level of event.updates ?? []) {
+        const side = level.side === 'bid' ? bids : asks
+        side.push(toUnits(level.price_level, price), toUnits(level.new_quantity, size))
+      }
+      out.push({
+        kind: 'book',
+        seq,
+        receivedAt,
+        market,
+        snapshot: event.type === 'snapshot',
+        bids,
+        asks,
+      })
+    }
   }
   if (message.channel === 'heartbeats') {
     for (const event of message.events) {

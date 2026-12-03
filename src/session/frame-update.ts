@@ -6,11 +6,29 @@ import {
   type MarketState,
   type Trade,
 } from '../market/market-state.ts'
+import { topLevels, type BookSide } from '../market/book.ts'
 import { tradesSince } from '../market/trade-ring.ts'
+
+/** Levels per side the Book table shows (ADR 0002). */
+export const BOOK_ROWS = 16
+
+/** One row of one side of the Book table, 0 nearest the Spread; size 0 means an empty row. */
+export interface BookRow {
+  row: number
+  price: number
+  size: number
+}
+
+/** The rows of the Book table that changed since the last Frame update. */
+export interface BookChange {
+  bids: BookRow[]
+  asks: BookRow[]
+}
 
 export interface MarketChange {
   increments?: Increments
   lastPrice?: number
+  book?: BookChange
   /** Trades since the last Frame update, oldest first. */
   trades: Trade[]
 }
@@ -25,13 +43,41 @@ interface Sent {
   increments: Increments | null
   lastPrice: number | null
   tradesSeen: number
+  /** Flat `[price, size, …]` of the rows last sent, per side. */
+  bids: number[]
+  asks: number[]
+}
+
+function emptyRows(): number[] {
+  return new Array<number>(BOOK_ROWS * 2).fill(0)
+}
+
+/** The rows of a side that differ from those last sent; updates `shown` to match. */
+function changedRows(side: BookSide, shown: number[]): BookRow[] {
+  const top = topLevels(side, BOOK_ROWS)
+  const out: BookRow[] = []
+  for (let row = 0; row < BOOK_ROWS; row += 1) {
+    const price = top[row]?.price ?? 0
+    const size = top[row]?.size ?? 0
+    if (shown[row * 2] === price && shown[row * 2 + 1] === size) continue
+    shown[row * 2] = price
+    shown[row * 2 + 1] = size
+    out.push({ row, price, size })
+  }
+  return out
 }
 
 export function createFrameUpdater() {
   let connection: ConnectionState = 'offline'
   const sent = {} as Record<MarketId, Sent>
   for (const market of MARKETS) {
-    sent[market] = { increments: null, lastPrice: null, tradesSeen: 0 }
+    sent[market] = {
+      increments: null,
+      lastPrice: null,
+      tradesSeen: 0,
+      bids: emptyRows(),
+      asks: emptyRows(),
+    }
   }
 
   return {
@@ -57,12 +103,16 @@ export function createFrameUpdater() {
           change.lastPrice = data.lastPrice
           marketChanged = true
         }
-        if (!marketChanged) continue
-        sent[market] = {
-          increments: data.increments,
-          lastPrice: data.lastPrice,
-          tradesSeen: data.trades.total,
+        const bids = changedRows(data.book.bids, last.bids)
+        const asks = changedRows(data.book.asks, last.asks)
+        if (bids.length > 0 || asks.length > 0) {
+          change.book = { bids, asks }
+          marketChanged = true
         }
+        if (!marketChanged) continue
+        last.increments = data.increments
+        last.lastPrice = data.lastPrice
+        last.tradesSeen = data.trades.total
         update.markets[market] = change
         changed = true
       }

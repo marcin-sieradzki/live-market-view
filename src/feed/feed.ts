@@ -21,8 +21,8 @@ export interface FeedOptions {
   now: () => number
 }
 
-/** Level2 joins these in a later ticket; the Feed's sequence numbers count every channel. */
-const CHANNELS = ['heartbeats', 'market_trades'] as const
+/** The Feed's sequence numbers count every channel together (docs/coinbase-feed.md). */
+const CHANNELS = ['heartbeats', 'market_trades', 'level2'] as const
 
 export function startFeed(options: FeedOptions, onEvent: (event: MarketEvent) => void): Connection {
   const { increments, now } = options

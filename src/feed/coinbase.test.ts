@@ -87,4 +87,47 @@ describe('the Coinbase feed adapter', () => {
       5695800, 5695900, 5696000,
     ])
   })
+
+  it('turns a level2 snapshot into one Book event per Market, with integer prices and sizes', () => {
+    expect(parseLine(lines[0]!)).toEqual([
+      {
+        kind: 'book',
+        seq: 1,
+        receivedAt: 1796280487223,
+        market: 'BTC-USD',
+        snapshot: true,
+        bids: [5696243, 6255087, 5696051, 17853],
+        asks: [5696244, 2000000, 5696304, 17853],
+      },
+    ])
+  })
+
+  it('reads a level2 update as changed Levels, a new quantity of "0" as size 0 (a removal)', () => {
+    const message = JSON.stringify({
+      channel: 'l2_data',
+      timestamp: '2026-12-03T06:48:06.586896473Z',
+      sequence_num: 9,
+      events: [
+        {
+          type: 'update',
+          product_id: 'ETH-USD',
+          updates: [
+            { side: 'offer', event_time: '', price_level: '1596.73', new_quantity: '0' },
+            { side: 'bid', event_time: '', price_level: '1596.70', new_quantity: '1.5' },
+          ],
+        },
+      ],
+    })
+    expect(parseMessage(message, 7, FALLBACK_INCREMENTS)).toEqual([
+      {
+        kind: 'book',
+        seq: 9,
+        receivedAt: 7,
+        market: 'ETH-USD',
+        snapshot: false,
+        bids: [159670, 150000000],
+        asks: [159673, 0],
+      },
+    ])
+  })
 })

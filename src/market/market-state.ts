@@ -5,11 +5,13 @@ import {
   type MarketEvent,
   type MarketId,
 } from '../feed/events.ts'
+import { createBook, replaceSide, updateSide, type Book } from './book.ts'
 import { createTradeRing, pushTrade, type TradeRing } from './trade-ring.ts'
 
 export type { ConnectionState, Increments, MarketEvent, MarketId }
 export { MARKETS }
 export type { Trade } from './trade-ring.ts'
+export type { Book, Level } from './book.ts'
 
 const TRADES_KEPT = 4096
 
@@ -19,6 +21,7 @@ export interface MarketData {
   lastPrice: number | null
   lastTradeTime: number
   trades: TradeRing
+  book: Book
 }
 
 export interface MarketState {
@@ -32,6 +35,7 @@ function createMarket(): MarketData {
     lastPrice: null,
     lastTradeTime: -Infinity,
     trades: createTradeRing(TRADES_KEPT),
+    book: createBook(),
   }
 }
 
@@ -53,6 +57,14 @@ export function applyEvent(state: MarketState, event: MarketEvent): void {
         market.lastPrice = price
         market.lastTradeTime = time
       }
+      break
+    }
+    case 'book': {
+      const { book } = state.markets[event.market]
+      const apply = event.snapshot ? replaceSide : updateSide
+      apply(book.bids, event.bids)
+      apply(book.asks, event.asks)
+      book.seq = event.seq
       break
     }
     case 'increments':

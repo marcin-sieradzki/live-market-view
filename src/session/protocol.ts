@@ -2,7 +2,8 @@ import type { FrameUpdate } from './frame-update.ts'
 
 export { MARKETS } from '../market/market-state.ts'
 export type { ConnectionState, Increments, MarketId, Trade } from '../market/market-state.ts'
-export type { FrameUpdate, MarketChange } from './frame-update.ts'
+export { BOOK_ROWS } from './frame-update.ts'
+export type { BookChange, BookRow, FrameUpdate, MarketChange } from './frame-update.ts'
 
 /** `fixture` plays a recorded file instead of the socket (`?feed=fixture`). */
 export type FeedChoice = 'live' | 'fixture'
