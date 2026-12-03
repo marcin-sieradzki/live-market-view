@@ -1,5 +1,5 @@
 import { isMarketId, type Increments, type MarketEvent, type MarketId } from './events.ts'
-import { toUnits } from './units.ts'
+import { unitsOf } from './units.ts'
 
 interface RawTrade {
   product_id: string
@@ -83,8 +83,8 @@ export function readMessage(
             receivedAt,
             market,
             tradeId: Number(trade.trade_id),
-            price: toUnits(trade.price, increments[market].price),
-            size: toUnits(trade.size, increments[market].size),
+            price: unitsOf(increments[market].price)(trade.price),
+            size: unitsOf(increments[market].size)(trade.size),
             side: trade.side === 'BUY' ? 'buy' : 'sell',
             time: Date.parse(trade.time),
           },
@@ -98,13 +98,14 @@ export function readMessage(
     for (const event of message.events) {
       if (!isMarketId(event.product_id)) continue
       const market = event.product_id
-      const { price, size } = increments[market]
+      const price = unitsOf(increments[market].price)
+      const size = unitsOf(increments[market].size)
       const bids: number[] = []
       const asks: number[] = []
       // A BTC-USD snapshot holds about 36,000 Levels: one pass, no intermediate objects.
       for (const level of event.updates ?? []) {
         const side = level.side === 'bid' ? bids : asks
-        side.push(toUnits(level.price_level, price), toUnits(level.new_quantity, size))
+        side.push(price(level.price_level), size(level.new_quantity))
       }
       out.push({
         kind: 'book',

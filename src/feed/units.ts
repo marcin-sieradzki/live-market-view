@@ -8,10 +8,25 @@ function scaled(value: string, places: number): number {
   return Number(whole + fraction.padEnd(places, '0').slice(0, places))
 }
 
-/** A decimal string as a whole count of `increment`, without going through a float (ADR 0011). */
+/**
+ * A converter from decimal strings to whole counts of `increment`, without going through a float
+ * (ADR 0011). Make it once per Market and message: the increment's scale is worked out here, not
+ * per value (a BTC-USD snapshot holds about 72,000 values).
+ */
+export function unitsOf(increment: string): (value: string) => number {
+  const incrementPlaces = decimals(increment)
+  const incrementScaled = scaled(increment, incrementPlaces)
+  return (value) => {
+    const places = decimals(value)
+    if (places <= incrementPlaces)
+      return Math.round(scaled(value, incrementPlaces) / incrementScaled)
+    return Math.round(scaled(value, places) / (incrementScaled * 10 ** (places - incrementPlaces)))
+  }
+}
+
+/** A decimal string as a whole count of `increment`; for one value, else use `unitsOf`. */
 export function toUnits(value: string, increment: string): number {
-  const places = Math.max(decimals(value), decimals(increment))
-  return Math.round(scaled(value, places) / scaled(increment, places))
+  return unitsOf(increment)(value)
 }
 
 /** Whole units of `increment` as the decimal string the exchange would send (ADR 0011). */
