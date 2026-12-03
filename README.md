@@ -270,6 +270,7 @@ Node 22.
 - `npm run dev`: the app on the live Coinbase Feed. Add `?feed=fixture` to play the recorded minute in `fixtures/coinbase-60s.ndjson` instead (no network; regenerate it with `npm run fixture`).
 - `npm run check`: types, lint (including the layer rule of ADR 0009), format and unit tests.
 - `npm run build && npm run budget`: the static build, and the 150 KB gzipped JavaScript budget.
+- `npm run a11y`: builds, then runs axe in both themes on each side tab and a Stale Book (`scripts/a11y.mjs`); it needs Playwright's Chromium, so it is not part of `npm run check`.
 
 Code sits in four layers under `src/`: `feed` (the Coinbase adapter), `market` (pure market state), `session` and `view`; `src/worker.ts` runs the first three in a Web Worker.
 
