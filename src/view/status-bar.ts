@@ -76,6 +76,26 @@ export function showCandlesDrawn(drawn: number, total: number): void {
   candlesTotal = total
 }
 
+let modeElement: HTMLElement | null = null
+let modeLabel: HTMLElement | null = null
+let shownMode = ''
+
+/** The mode's wrapper: its `data-mode` colours the dot, and its label names the mode. */
+export function attachModeText(element: HTMLElement | null): void {
+  modeElement = element
+  modeLabel = element?.querySelector<HTMLElement>('[data-mode-label]') ?? null
+  shownMode = ''
+}
+
+/** LIVE, REPLAY with its speed, or PAUSED; written at once, since a person just asked for it. */
+export function showMode(mode: 'live' | 'replay' | 'paused', speed: number): void {
+  const text = mode === 'live' ? 'LIVE' : mode === 'paused' ? 'PAUSED' : `REPLAY ${speed}x`
+  if (!modeElement || !modeLabel || text === shownMode) return
+  modeElement.dataset.mode = mode
+  modeLabel.textContent = text
+  shownMode = text
+}
+
 let recordingMs = -1
 
 /** The Recording's length, once the Session reports it. */

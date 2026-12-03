@@ -6,6 +6,7 @@ import {
   attachFrameSparkline,
   attachFrameText,
   attachLongFramesText,
+  attachModeText,
   attachPerPaintText,
   attachRateSparkline,
   attachRateText,
@@ -31,15 +32,20 @@ export function StatusBar() {
   return (
     <footer
       aria-label="Performance"
-      className="font-number flex flex-wrap items-center gap-x-5 gap-y-1 px-2.5 pt-0.5 pb-1 text-[11.5px] text-fg tabular-nums"
+      className="font-number flex flex-wrap items-center gap-x-4 gap-y-1 px-2.5 pt-0.5 pb-1 text-[11.5px] text-fg tabular-nums"
     >
-      {/* Only live exists until Replay lands; the mode will come from the replay controls. */}
-      <span className="inline-flex items-center gap-[7px] font-medium">
+      <span
+        ref={attachModeText}
+        data-mode="live"
+        className="group inline-flex items-center gap-[7px] font-medium"
+      >
         <span
           aria-hidden="true"
-          className="size-2 flex-none rounded-full bg-linear-90 from-(--live-1) via-(--live-2) to-(--live-3)"
+          className="size-2 flex-none rounded-full bg-linear-90 from-(--live-1) via-(--live-2) to-(--live-3) group-data-[mode=paused]:bg-mut group-data-[mode=paused]:bg-none group-data-[mode=replay]:bg-acc group-data-[mode=replay]:bg-none"
         />
-        LIVE
+        <span data-mode-label className="inline-block min-w-[10ch]">
+          LIVE
+        </span>
       </span>
       <span className="inline-flex items-center gap-[7px]">
         <span aria-hidden="true" className="size-2 flex-none rounded-full bg-down" />

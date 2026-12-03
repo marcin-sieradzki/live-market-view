@@ -6,14 +6,23 @@ import {
   type FromWorker,
   type Increments,
   type MarketId,
+  type SessionClock,
   type ToWorker,
 } from '../session/protocol.ts'
-import { applyBookChange, paintBook } from './book-table.ts'
+import { applyBookChange, paintBook, resetBookRows } from './book-table.ts'
 import { createChart } from './chart.ts'
 import { formatUnits } from './format.ts'
 import { createFrameMetrics, recordFrame, watchLongFrames } from './metrics.ts'
 import { readPalette, type Palette } from './palette.ts'
-import { paintStatusBar, readStatusPalette, showCandlesDrawn } from './status-bar.ts'
+import { replayClock } from './replay-clock.ts'
+import { connectReplay, flushSeek } from './replay-commands.ts'
+import {
+  paintStatusBar,
+  readStatusPalette,
+  showCandlesDrawn,
+  showMode,
+  showRecordingLength,
+} from './status-bar.ts'
 import { useUi } from './ui-store.ts'
 
 interface Painted {
@@ -68,7 +77,34 @@ export function startFrameLoop(feed: FeedChoice) {
   let paintedTheme: string | null = null
   let paintedMarket: MarketId | null = null
 
+  let clock: SessionClock | null = null
+
+  const showClock = (next: SessionClock, reset: boolean) => {
+    const before = clock
+    clock = next
+    const replaying = next.source === 'replay'
+    document.documentElement.dataset.source = next.source
+    showMode(replaying ? (next.playing ? 'replay' : 'paused') : 'live', next.speed)
+    showRecordingLength(next.end - next.start)
+    const changed =
+      reset ||
+      before?.source !== next.source ||
+      before.playing !== next.playing ||
+      before.speed !== next.speed
+    replayClock.publish(next, performance.now(), changed)
+    // The Session goes back to live by itself when the Playhead reaches now.
+    if (before?.source !== next.source && useUi.getState().replaying !== replaying) {
+      useUi.getState().setReplay({ replaying })
+    }
+  }
+
   const apply = (update: FrameUpdate) => {
+    if (update.reset) {
+      chart.reset()
+      resetBookRows()
+      for (const market of MARKETS) markets[market] = { increments: null, lastPrice: null }
+    }
+    if (update.clock) showClock(update.clock, update.reset === true)
     if (update.connection) connection = update.connection
     for (const market of MARKETS) {
       const change = update.markets[market]
@@ -93,6 +129,7 @@ export function startFrameLoop(feed: FeedChoice) {
     applyMs += performance.now() - t0
   }
   worker.postMessage({ type: 'start', feed } satisfies ToWorker)
+  connectReplay((command) => worker.postMessage({ type: 'replay', command } satisfies ToWorker))
 
   const frame = (time: number) => {
     const t0 = performance.now()
@@ -115,7 +152,8 @@ export function startFrameLoop(feed: FeedChoice) {
     // The chart decides itself whether its base canvas needs a redraw (ADR 0012).
     if (palette) {
       const increment = painted.increments?.price ?? null
-      chart.paint(market, interval, increment, palette, connection === 'live', performance.now())
+      const live = connection === 'live' && clock?.source !== 'replay'
+      chart.paint(market, interval, increment, palette, live, performance.now())
       showCandlesDrawn(chart.visible(), chart.total(market, interval))
     }
     if (dirty || domChanged) {
@@ -138,6 +176,7 @@ export function startFrameLoop(feed: FeedChoice) {
     }
     paintStatusBar(metrics, time, statusPalette)
     if (!pulling) {
+      flushSeek()
       pulling = true
       worker.postMessage({ type: 'pull' } satisfies ToWorker)
     }

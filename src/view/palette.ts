@@ -20,7 +20,8 @@ export function readPalette(root: HTMLElement): Palette {
     down: v('--down'),
     grid: v('--grid'),
     panel: v('--panel'),
-    live: [v('--live-1'), v('--live-2'), v('--live-3')],
+    // The accent itself: the chart decides when it is live, so Replay's grey must not reach here.
+    live: [v('--accent-1'), v('--accent-2'), v('--accent-3')],
     number: v('--type-number'),
   }
 }

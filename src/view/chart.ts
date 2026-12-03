@@ -68,10 +68,13 @@ interface BaseDrawn {
  */
 export function createChart() {
   const mirrors = {} as Record<MarketId, Record<Interval, CandleMirror>>
-  for (const market of MARKETS) {
-    mirrors[market] = {} as Record<Interval, CandleMirror>
-    for (const interval of INTERVALS) mirrors[market][interval] = createCandleMirror()
+  const clear = () => {
+    for (const market of MARKETS) {
+      mirrors[market] = {} as Record<Interval, CandleMirror>
+      for (const interval of INTERVALS) mirrors[market][interval] = createCandleMirror()
+    }
   }
+  clear()
   let layout: ChartLayout | null = null
   let drawn: BaseDrawn = { mirror: null, closedRevision: -1, palette: null, increment: null }
   let visible = 0
@@ -79,6 +82,9 @@ export function createChart() {
   return {
     /** Candles drawn on the last base redraw, for the status bar. */
     visible: () => visible,
+
+    /** Drops every Candle kept, for a Frame update that starts a new state (Replay or back to live). */
+    reset: clear,
 
     apply(market: MarketId, change: MarketChange): void {
       if (!change.candles) return

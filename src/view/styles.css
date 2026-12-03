@@ -39,9 +39,12 @@
 }
 
 :root {
-  --live-1: #5aa0ff;
-  --live-2: #a78bfa;
-  --live-3: #f06fb5;
+  --accent-1: #5aa0ff;
+  --accent-2: #a78bfa;
+  --accent-3: #f06fb5;
+  --live-1: var(--accent-1);
+  --live-2: var(--accent-2);
+  --live-3: var(--accent-3);
   --type-text: 'Schibsted Grotesk', ui-sans-serif, system-ui, sans-serif;
   --type-figure: 'Familjen Grotesk', 'Schibsted Grotesk', ui-sans-serif, sans-serif;
   --type-number: 'JetBrains Mono', ui-monospace, monospace;
@@ -55,8 +58,8 @@
   --ui-primary: var(--fg);
   --ui-primary-foreground: var(--panel);
   --ui-destructive: var(--down);
-  --ui-ring: var(--live-1);
-  --ui-ring-border: var(--live-1);
+  --ui-ring: var(--accent-1);
+  --ui-ring-border: var(--accent-1);
   --ui-overlay: rgb(0 0 0 / 0.5);
   --ui-shadow: none;
   --ui-radius: 10px;
@@ -79,6 +82,14 @@
   --font-text: var(--type-text);
   --font-figure: var(--type-figure);
   --font-number: var(--type-number);
+}
+
+/* In Replay the live accent gives way to grey (design D); the frame loop sets data-source.
+   Replay's own progress on the scrubber keeps the accent. */
+:root[data-source='replay'] {
+  --live-1: var(--mut);
+  --live-2: var(--mut);
+  --live-3: var(--mut);
 }
 
 html,

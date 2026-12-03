@@ -84,6 +84,15 @@ export function attachBookTable(table: HTMLTableElement | null): void {
   shownSpread = ''
 }
 
+/** Drops the rows kept, for a Frame update that starts a new state; they arrive again in full. */
+export function resetBookRows(): void {
+  for (const market of MARKETS) {
+    rows[market].bids.fill(0)
+    rows[market].asks.fill(0)
+    previousLast[market] = null
+  }
+}
+
 /** Keeps the rows a Frame update sent; painting happens in `paintBook`. */
 export function applyBookChange(market: MarketId, change: BookChange): void {
   const { bids, asks } = rows[market]
