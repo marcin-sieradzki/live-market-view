@@ -33,6 +33,14 @@ import {
   sizeSwitched,
   type SizeUnit,
 } from './ticket-estimate.ts'
+import {
+  attachSizeInput,
+  attachTicket,
+  leaveTicket,
+  openTicket,
+  setTicketSide,
+  useTicketSide,
+} from './ticket-keys.ts'
 import { TICKET_PLACE } from './trading-frames.ts'
 import { useUi } from './ui-store.ts'
 
@@ -169,7 +177,7 @@ function AccountHeader() {
  */
 function Ticket() {
   const market = useUi((s) => s.market)
-  const [side, setSide] = useState<OrderSide>('buy')
+  const side = useTicketSide((s) => s.side)
   const [size, setSize] = useState('')
   const [unit, setUnit] = useState<SizeUnit>('usd')
   const [takeProfit, setTakeProfit] = useState('')
@@ -251,7 +259,7 @@ function Ticket() {
         aria-label="Side"
         value={side}
         onValueChange={(value) => {
-          if (isSide(value)) setSide(value)
+          if (isSide(value)) setTicketSide(value)
         }}
         className="grid grid-cols-2 rounded-[11px] border-hair bg-raise p-[3px]"
       >
@@ -295,6 +303,7 @@ function Ticket() {
         </label>
         <div className="relative flex">
           <input
+            ref={attachSizeInput}
             id={sizeId}
             value={size}
             onChange={(event) => setSize(event.target.value)}
@@ -438,6 +447,8 @@ function Ticket() {
 export function TicketColumn() {
   return (
     <section
+      ref={attachTicket}
+      data-ticket=""
       aria-label="Order ticket"
       className={cn(
         'flex flex-col overflow-auto rounded-[10px] border border-hair bg-panel',
@@ -447,5 +458,58 @@ export function TicketColumn() {
       <AccountHeader />
       <Ticket />
     </section>
+  )
+}
+
+/**
+ * The ticket on a phone (ADR 0017): a full-width sheet over the page, opened by Buy and Sell above
+ * the status bar or by B and S. A modal <dialog>: ui-sdk's Drawer and Dialog would add 18-32 KB
+ * gzipped, past the trading chunks' 25 KB cap.
+ */
+export function TicketSheet() {
+  return (
+    <dialog
+      ref={attachTicket}
+      data-ticket=""
+      aria-label="Order ticket"
+      onClick={(event) => {
+        // A press on the backdrop lands on the dialog itself.
+        if (event.target === event.currentTarget) leaveTicket()
+      }}
+      className="mx-0 mt-auto mb-0 max-h-[92dvh] w-full max-w-full overflow-y-auto rounded-t-[14px] border-0 bg-panel p-0 text-fg shadow-[inset_0_1px_0_var(--hair)] backdrop:bg-black/50"
+    >
+      <div className="flex items-center justify-between px-3 pt-2.5">
+        <h2 className="m-0 text-[14px] font-semibold">Order ticket</h2>
+        <Button type="button" onClick={leaveTicket} className={cn(MINI, 'bg-raise text-fg')}>
+          Close
+        </Button>
+      </div>
+      <AccountHeader />
+      <Ticket />
+    </dialog>
+  )
+}
+
+/** Buy and Sell fixed above the status bar on a phone; each opens the ticket sheet on its side. */
+export function PhoneTradeBar() {
+  return (
+    <div data-trade-bar="" className="grid grid-cols-2 gap-1.5 md:hidden">
+      <Button
+        type="button"
+        aria-haspopup="dialog"
+        onClick={() => openTicket('buy', false)}
+        className="h-10 rounded-[11px] border-0 bg-up text-[14px] font-semibold text-panel"
+      >
+        Buy / Long
+      </Button>
+      <Button
+        type="button"
+        aria-haspopup="dialog"
+        onClick={() => openTicket('sell', false)}
+        className="h-10 rounded-[11px] border-0 bg-down text-[14px] font-semibold text-panel"
+      >
+        Sell / Short
+      </Button>
+    </div>
   )
 }
