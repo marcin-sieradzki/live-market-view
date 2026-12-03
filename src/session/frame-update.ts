@@ -33,10 +33,20 @@ export interface MarketChange {
   trades: Trade[]
 }
 
+/** What the worker received since the last Frame update, for the status bar. */
+export interface FrameStats {
+  /** Feed messages, as they came off the socket or the fixture. */
+  messages: number
+  /** Market events parsed from them. */
+  events: number
+}
+
 /** What changed since the last Frame update; the worker sends this and nothing else (ADR 0010). */
 export interface FrameUpdate {
   connection?: ConnectionState
   markets: Partial<Record<MarketId, MarketChange>>
+  /** Absent when nothing was received since the last Frame update. */
+  stats?: FrameStats
 }
 
 interface Sent {
@@ -82,9 +92,13 @@ export function createFrameUpdater() {
 
   return {
     /** The change since the previous call, or null when there is none. */
-    take(state: MarketState): FrameUpdate | null {
+    take(state: MarketState, received?: FrameStats): FrameUpdate | null {
       const update: FrameUpdate = { markets: {} }
       let changed = false
+      if (received && (received.messages > 0 || received.events > 0)) {
+        update.stats = { messages: received.messages, events: received.events }
+        changed = true
+      }
       if (state.connection !== connection) {
         connection = state.connection
         update.connection = connection

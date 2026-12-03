@@ -1,5 +1,6 @@
 import { BookPanel } from './BookPanel.tsx'
 import { ChartPanel } from './ChartPanel.tsx'
+import { StatusBar } from './StatusBar.tsx'
 import { TopBar } from './TopBar.tsx'
 
 export function App() {
@@ -10,6 +11,7 @@ export function App() {
         <ChartPanel />
         <BookPanel />
       </main>
+      <StatusBar />
     </div>
   )
 }

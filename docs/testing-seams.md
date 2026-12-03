@@ -7,4 +7,6 @@ Tests cut in at these seams only. Each is fed from saved data, so no test calls 
 3. **Session**: a saved Recording in, the market state at any Playhead out. Catches recording, Snapshots, seeking and speed (ADR 0005), and that Replay equals live for the same events.
 4. **Frame update**: two market states in, the change the worker sends for one Frame out (ADR 0010). Catches what reaches the main thread and that nothing queues.
 
+5. **Frame metrics**: frame timestamps, script times and message counts in, the status-bar numbers out (FPS, frame time, messages per second and per paint). Catches the measuring itself, which the README's numbers rest on.
+
 Painters and the React shell are checked by Playwright journeys on Marcin's computer, not by unit tests: a unit test of canvas calls would test the implementation, not what the person sees.
