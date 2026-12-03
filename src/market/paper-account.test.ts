@@ -14,6 +14,8 @@ import {
   setExits,
   valueAccount,
   STARTING_BALANCE,
+  HISTORY_LENGTH,
+  placeLimitOrder,
 } from './paper-account.ts'
 
 /** Money is in millionths of a dollar. */
@@ -58,6 +60,8 @@ describe('the Paper account', () => {
       equity: usd(10_000),
       unrealised: 0,
       positions: [],
+      history: [],
+      stats: expect.objectContaining({ trades: 0 }),
       orders: [],
     })
   })
@@ -551,6 +555,15 @@ describe('Liquidation', () => {
       { reason: 'liquidation', price: 9040 },
     ])
   })
+
+  it('marks a Position\u2019s prices paused while its Book is Stale, and not once it is rebuilt', () => {
+    const { account, state } = leveragedLong()
+    expect(valueAccount(account, state).positions[0]?.paused).toBeUndefined()
+    applyEvent(state, { kind: 'stale', receivedAt: 1, reason: 'gap' })
+    expect(valueAccount(account, state).positions[0]).toMatchObject({ paused: true })
+    feedBook(account, state, [9990, 10 * BTC], [9991, 10 * BTC])
+    expect(valueAccount(account, state).positions[0]?.paused).toBeUndefined()
+  })
 })
 
 describe('Take-profit and Stop-loss on the Paper account', () => {
@@ -751,5 +764,213 @@ describe('Take-profit and Stop-loss on the Paper account', () => {
       filled: false,
       reason: 'Take-profit and Stop-loss go with an Order that opens or adds to a Position.',
     })
+  })
+})
+
+describe('the History of closed trades (seam 7)', () => {
+  it('records each close with entry, exit, fees, P&L after fees and why, even a reduce or flip', () => {
+    const account = createPaperAccount()
+    const deep = bookOf([9999, 10 * BTC], [10000, 10 * BTC])
+    placeMarketOrder(account, deep, { market: 'BTC-USD', side: 'buy', size: { usd: usd(100) } })
+    // Half the long closes at 99.99: half the $0.05 opening fee goes with it.
+    placeMarketOrder(
+      account,
+      deep,
+      { market: 'BTC-USD', side: 'sell', size: { usd: usd(49.995) } },
+      1_000,
+    )
+    // 1.5 BTC: the other half closes, one BTC opens a short.
+    placeMarketOrder(
+      account,
+      deep,
+      { market: 'BTC-USD', side: 'sell', size: { usd: usd(149.985) } },
+      2_000,
+    )
+    closePosition(account, deep, 'BTC-USD', 3_000)
+    const half = {
+      reason: 'manual',
+      market: 'BTC-USD',
+      side: 'long',
+      size: BTC / 2,
+      entry: 10000,
+      exit: 9999,
+      fees: usd(0.025 + 0.0249975),
+      pnl: usd(-0.005 - 0.025 - 0.0249975),
+    }
+    expect(valueAccount(account, deep).history).toEqual([
+      { ...half, at: 1_000 },
+      { ...half, at: 2_000 },
+      {
+        reason: 'manual',
+        market: 'BTC-USD',
+        side: 'short',
+        size: BTC,
+        entry: 9999,
+        exit: 10000,
+        fees: usd(0.049995 + 0.05),
+        pnl: usd(-0.01 - 0.049995 - 0.05),
+        at: 3_000,
+      },
+    ])
+    // Every dollar of fees and P&L is in the History once everything is closed.
+    const total = account.history.reduce((sum, trade) => sum + trade.pnl, 0)
+    expect(account.balance).toBe(STARTING_BALANCE + total)
+  })
+
+  it('says a Take-profit, a Stop-loss or a Liquidation closed it', () => {
+    const account = createPaperAccount()
+    const state = bookOf([9999, 10 * BTC], [10000, 10 * BTC])
+    const trade = (price: number, receivedAt: number) =>
+      applyMarketEvent(account, state, {
+        kind: 'trade',
+        seq: 0,
+        receivedAt,
+        market: 'BTC-USD',
+        tradeId: receivedAt,
+        price,
+        size: 1,
+        side: 'buy',
+        time: 0,
+      })
+    const buy = (exits: { takeProfit?: number; stopLoss?: number; leverage?: number }) =>
+      placeMarketOrder(account, state, {
+        market: 'BTC-USD',
+        side: 'buy',
+        size: { usd: usd(100) },
+        ...exits,
+      })
+    buy({ takeProfit: 10005 })
+    trade(10005, 10)
+    buy({ stopLoss: 9990 })
+    trade(9990, 20)
+    buy({ leverage: 10 })
+    // The Mid price gaps to 80.005: the whole $10 margin and the opening fee are lost, no more.
+    const closed = feedBook(account, state, [8000, 10 * BTC], [8001, 10 * BTC])
+    expect(closed).toMatchObject([{ reason: 'liquidation' }])
+    expect(account.history.map((t) => t.reason)).toEqual([
+      'take-profit',
+      'stop-loss',
+      'liquidation',
+    ])
+    expect(account.history[2]).toMatchObject({ exit: 8000, pnl: usd(-10 - 0.05) })
+  })
+
+  it('records a limit Order that closes a Position at its price, with the maker fee', () => {
+    const account = createPaperAccount()
+    const state = bookOf([9999, 10 * BTC], [10000, 10 * BTC])
+    placeMarketOrder(account, state, { market: 'BTC-USD', side: 'buy', size: { usd: usd(100) } })
+    placeLimitOrder(
+      account,
+      state,
+      { market: 'BTC-USD', side: 'sell', price: 10100, size: { units: BTC } },
+      0,
+    )
+    applyMarketEvent(account, state, {
+      kind: 'trade',
+      seq: 0,
+      receivedAt: 50,
+      market: 'BTC-USD',
+      tradeId: 1,
+      price: 10101,
+      size: 1,
+      side: 'buy',
+      time: 0,
+    })
+    // Sold at 101.00 as maker: +$1, less $0.05 to open and 0.02% of $101 to close.
+    expect(account.history).toEqual([
+      {
+        reason: 'manual',
+        market: 'BTC-USD',
+        side: 'long',
+        size: BTC,
+        entry: 10000,
+        exit: 10100,
+        fees: usd(0.05 + 0.0202),
+        pnl: usd(1 - 0.05 - 0.0202),
+        at: 50,
+      },
+    ])
+    expect(account.balance).toBe(STARTING_BALANCE + usd(1 - 0.05 - 0.0202))
+  })
+
+  it('keeps the latest trades only, while the Stats count them all', () => {
+    const account = createPaperAccount()
+    const deep = bookOf([9999, 10 * BTC], [10000, 10 * BTC])
+    for (let i = 0; i < HISTORY_LENGTH + 5; i += 1) {
+      placeMarketOrder(account, deep, { market: 'BTC-USD', side: 'buy', size: { usd: usd(20) } })
+      closePosition(account, deep, 'BTC-USD', i)
+    }
+    const value = valueAccount(account, deep)
+    expect(value.history).toHaveLength(HISTORY_LENGTH)
+    expect(value.history[0]?.at).toBe(5)
+    expect(value.stats.trades).toBe(HISTORY_LENGTH + 5)
+  })
+})
+
+describe('the Stats (seam 7)', () => {
+  it('start empty', () => {
+    expect(valueAccount(createPaperAccount(), tight()).stats).toEqual({
+      trades: 0,
+      wins: 0,
+      best: null,
+      worst: null,
+      realised: 0,
+      totalReturn: 0,
+      peak: STARTING_BALANCE,
+      maxDrawdown: 0,
+    })
+  })
+
+  it('come from a known sequence of trades, with the max drawdown of marked-to-Mid equity', () => {
+    const account = createPaperAccount()
+    const state = bookOf([9999, 10 * BTC], [10000, 10 * BTC])
+    // Long 1 BTC at 100.00, then the Mid price rises to 109.995: equity peaks at $10,009.945.
+    placeMarketOrder(account, state, { market: 'BTC-USD', side: 'buy', size: { usd: usd(100) } })
+    feedBook(account, state, [10999, 10 * BTC], [11000, 10 * BTC])
+    closePosition(account, state, 'BTC-USD')
+    // Short 1 BTC at 109.99; the Mid price rises to 119.995 and it closes at 120.00.
+    placeMarketOrder(account, state, { market: 'BTC-USD', side: 'sell', size: { units: BTC } })
+    feedBook(account, state, [11999, 10 * BTC], [12000, 10 * BTC])
+    closePosition(account, state, 'BTC-USD')
+    const win = usd(9.99 - 0.05 - 0.054995)
+    const loss = usd(-10.01 - 0.054995 - 0.06)
+    const peak = usd(10_009.945)
+    const trough = STARTING_BALANCE + win + loss
+    expect(valueAccount(account, state).stats).toEqual({
+      trades: 2,
+      wins: 1,
+      best: win,
+      worst: loss,
+      realised: win + loss,
+      totalReturn: win + loss,
+      peak,
+      // In millionths of the peak: $10.18499 below $10,009.945.
+      maxDrawdown: Math.round(((peak - trough) * 1_000_000) / peak),
+    })
+    expect(Math.round(((peak - trough) * 1_000_000) / peak)).toBe(1017)
+  })
+
+  it('count unrealised P&L in the total return and the drawdown while a Position is open', () => {
+    const account = createPaperAccount()
+    const state = bookOf([9999, 10 * BTC], [10000, 10 * BTC])
+    placeMarketOrder(account, state, { market: 'BTC-USD', side: 'buy', size: { usd: usd(1_000) } })
+    // 10 BTC long; the Mid price falls to 95.005, and recovers to 99.995.
+    feedBook(account, state, [9500, 10 * BTC], [9501, 10 * BTC])
+    feedBook(account, state, [9999, 10 * BTC], [10000, 10 * BTC])
+    const stats = valueAccount(account, state).stats
+    expect(stats.totalReturn).toBe(usd(-0.5 - 0.05))
+    // Equity fell to $9,949.55: $50.45 under the $10,000 it started at.
+    expect(stats.maxDrawdown).toBe(5045)
+    expect(stats.trades).toBe(0)
+  })
+
+  it('leave the drawdown alone while the Book is Stale', () => {
+    const account = createPaperAccount()
+    const state = bookOf([9999, 10 * BTC], [10000, 10 * BTC])
+    placeMarketOrder(account, state, { market: 'BTC-USD', side: 'buy', size: { usd: usd(1_000) } })
+    applyEvent(state, { kind: 'stale', receivedAt: 0, reason: 'gap' })
+    feedBook(account, state, [5000, 10 * BTC], [5001, 10 * BTC], { snapshot: false })
+    // Only the $0.55 of the fee and the spread, from before the Book went Stale.
+    expect(valueAccount(account, state).stats.maxDrawdown).toBe(55)
   })
 })

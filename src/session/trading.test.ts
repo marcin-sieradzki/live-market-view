@@ -303,6 +303,66 @@ const trade = {
   time: 0,
 } as const
 
+describe('History and Stats kept across reloads', () => {
+  it('saves closed trades and the Stats, and Reset clears them', async () => {
+    const storage = memoryStorage()
+    const live = liveBook()
+    const desk = await createPaperDesk({ storage, now: () => 42 })
+    desk.trade(buy(100), live)
+    desk.trade({ do: 'close', market: 'BTC-USD' }, live)
+    await desk.saving()
+    const reloaded = await createPaperDesk({ storage })
+    const value = reloaded.value(live)
+    expect(value.history).toMatchObject([{ reason: 'manual', market: 'BTC-USD', at: 42 }])
+    expect(value.stats).toMatchObject({ trades: 1, wins: 0 })
+    reloaded.reset()
+    expect(reloaded.value(live)).toMatchObject({ history: [], stats: { trades: 0 } })
+  })
+
+  it('gives a save from before the History an empty one, and drops trades it cannot read', async () => {
+    const position = { side: 'long', size: BTC, cost: usd(100), margin: usd(100), leverage: 1 }
+    const old = await createPaperDesk({
+      storage: memoryStorage({
+        version: 1,
+        savedAt: 5,
+        account: { balance: usd(9_900), positions: { 'BTC-USD': position } },
+      }),
+    })
+    expect(old.value(liveBook())).toMatchObject({
+      history: [],
+      stats: { trades: 0, peak: usd(10_000) },
+    })
+
+    const trade = {
+      reason: 'stop-loss',
+      market: 'ETH-USD',
+      side: 'short',
+      size: 5,
+      entry: 100,
+      exit: 110,
+      fees: 3,
+      pnl: -53,
+      at: 9,
+    }
+    const kept = await createPaperDesk({
+      storage: memoryStorage({
+        version: 1,
+        savedAt: 5,
+        account: {
+          balance: usd(9_900),
+          positions: {},
+          history: [trade, { ...trade, reason: 'luck' }, { ...trade, pnl: 0.5 }, 'junk'],
+          stats: { trades: 4, wins: 'many' },
+        },
+      }),
+    })
+    expect(kept.value(liveBook())).toMatchObject({
+      history: [trade],
+      stats: { trades: 4, wins: 0, best: null, maxDrawdown: 0 },
+    })
+  })
+})
+
 describe('limit Orders kept across reloads (ADR 0017)', () => {
   it('saves a resting Order, its cancel and a Trade-through Fill', async () => {
     const storage = memoryStorage()

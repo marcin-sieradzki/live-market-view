@@ -179,7 +179,11 @@ export function startFrameLoop(
       if (!update.reset) said.push(`Connection ${connection}.`)
     }
     announce(said)
-    if (update.account) trading.account = update.account
+    if (update.account) {
+      // The History comes only when a trade closed; keep the one shown until then.
+      const { history = trading.account?.history ?? [] } = update.account
+      trading.account = { ...update.account, history }
+    }
     if (update.estimate !== undefined) trading.estimate = update.estimate
     for (const market of MARKETS) {
       const change = update.markets[market]

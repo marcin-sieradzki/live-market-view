@@ -17,6 +17,7 @@ export type {
 } from '../market/market-state.ts'
 export { BOOK_ROWS, DEPTH_LEVELS, PANELS, TRADE_ROWS } from './frame-update.ts'
 export type {
+  AccountUpdate,
   AccountView,
   BookChange,
   BookRow,
@@ -29,9 +30,10 @@ export type {
 } from './frame-update.ts'
 export { REPLAY_SPEEDS } from './session.ts'
 export type { PaperCommand, PaperResult } from './session.ts'
-export { MAX_LEVERAGE, MAX_ORDERS, MIN_ORDER } from '../market/paper-account.ts'
+export { HISTORY_LENGTH, MAX_LEVERAGE, MAX_ORDERS, MIN_ORDER } from '../market/paper-account.ts'
 export type {
   AccountValue,
+  ClosedTrade,
   Estimate,
   ExitsResult,
   OrderResult,
