@@ -210,11 +210,11 @@ export function startFrameLoop(
     }
     if (!main || mainParser || loadingParser || !stressIncrements) return
     loadingParser = true
-    const increments = stressIncrements
     void import('../stress/stress-main-thread.ts').then(({ parseOnMainThread }) => {
       loadingParser = false
-      if (sentStress?.parse !== 'main' || mainParser) return
-      mainParser = parseOnMainThread(increments, (message) => worker.postMessage(message))
+      if (sentStress?.parse !== 'main' || mainParser || !stressIncrements) return
+      // The increments of the player ready now, which a newly loaded file may have changed.
+      mainParser = parseOnMainThread(stressIncrements, (message) => worker.postMessage(message))
     })
   }
 
@@ -263,6 +263,13 @@ export function startFrameLoop(
       }
       case 'stress-ready':
         stressIncrements = data.increments
+        // A new player (a newly loaded file) dropped the old one's connection without a word:
+        // the main-thread adapter connects again now, with the new increments, rather than
+        // after its 5 s silence check.
+        if (mainParser) {
+          mainParser.stop()
+          mainParser = null
+        }
         syncParser()
         break
       case 'stress-open':
