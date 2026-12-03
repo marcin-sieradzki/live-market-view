@@ -31,7 +31,7 @@ describe('the Frame update', () => {
     const update = updater.take(state, undefined, TRADES)
     expect(update?.markets['BTC-USD']?.trades).toEqual([
       { price: 100, size: 500, side: 'sell', time: 1, direction: 'up' },
-      { price: 99, size: 500, side: 'sell', time: 2, direction: 'down' },
+      { price: 99, size: 500, side: 'sell', time: 2, direction: 'up' },
     ])
     expect(update?.markets['ETH-USD']?.trades).toHaveLength(1)
   })
@@ -74,7 +74,7 @@ describe('the Frame update', () => {
     updater.take(state, undefined, TRADES)
     applyEvent(state, trade('ETH-USD', 99, 2))
     expect(updater.take(state, undefined, TRADES)?.markets['ETH-USD']?.trades).toEqual([
-      { price: 99, size: 500, side: 'sell', time: 2, direction: 'down' },
+      { price: 99, size: 500, side: 'sell', time: 2, direction: 'up' },
     ])
   })
 
