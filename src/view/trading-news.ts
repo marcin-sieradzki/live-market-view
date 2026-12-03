@@ -1,0 +1,100 @@
+import type {
+  AccountEvent,
+  FilledResult,
+  Increments,
+  MarketId,
+  PaperCommand,
+  PaperResult,
+} from '../session/protocol.ts'
+import { formatUnits, formatUnitsTo } from './format.ts'
+import { formatMoney } from './money.ts'
+
+/** What a toast shows and the live region says about something the Paper account did. */
+export interface Told {
+  title: string
+  body: string
+  /** The colour of the toast's dot: a design D token. */
+  tone: 'up' | 'down' | 'warn'
+  /**
+   * The polite announcement (an addition to ADR 0014): what happened and the money it made or
+   * lost, never a price.
+   */
+  said: string
+}
+
+const BASE: Record<MarketId, string> = { 'BTC-USD': 'BTC', 'ETH-USD': 'ETH' }
+const TITLE = {
+  'take-profit': 'Take-profit hit',
+  'stop-loss': 'Stop-loss hit',
+  liquidation: 'Liquidated',
+} as const
+const TONE = { 'take-profit': 'up', 'stop-loss': 'down', liquidation: 'warn' } as const
+
+/** The verb in lower case, the Market's base (BTC) kept as it is. */
+const lower = (text: string) => text[0]!.toLowerCase() + text.slice(1)
+
+const sizeText = (units: number, market: MarketId, steps: Increments) =>
+  `${formatUnitsTo(units, steps.size, 5)} ${BASE[market]}`
+
+/** "Bought 0.01 BTC" and, with increments, " at 96,890.00". */
+function fillText(fill: FilledResult, steps: Increments | null): { did: string; at: string } {
+  const verb = fill.side === 'buy' ? 'Bought' : 'Sold'
+  if (!steps) return { did: `${verb} for ${formatMoney(fill.notional)}`, at: '' }
+  return {
+    did: `${verb} ${sizeText(fill.size, fill.market, steps)}`,
+    at: ` at ${formatUnits(fill.price, steps.price)}`,
+  }
+}
+
+/** A Take-profit, Stop-loss, Liquidation or resting Order's Fill the worker reported. */
+export function describeNews(event: AccountEvent, steps: Increments | null): Told {
+  if (event.reason === 'limit') {
+    const { did, at } = fillText(event, steps)
+    return {
+      title: 'Limit Order filled',
+      body: `${did}${at}, fee ${formatMoney(event.fee)}`,
+      tone: event.side === 'buy' ? 'up' : 'down',
+      said: `Limit Order filled: ${lower(did)}.`,
+    }
+  }
+  const title = TITLE[event.reason]
+  const side = event.side === 'long' ? 'Long' : 'Short'
+  const what = steps
+    ? `${side} ${sizeText(event.size, event.market, steps)} closed at ${formatUnits(event.price, steps.price)}`
+    : `${side} closed`
+  const pnl = formatMoney(event.realised, true)
+  const outcome =
+    event.reason === 'liquidation'
+      ? `${formatMoney(event.returned)} of its margin returned`
+      : `P&L ${pnl}`
+  return {
+    title,
+    body: `${what}, P&L ${pnl}, fee ${formatMoney(event.fee)}`,
+    tone: TONE[event.reason],
+    said: `${title}: ${event.market} ${event.side} closed, ${outcome}.`,
+  }
+}
+
+/**
+ * The worker's answer to a command from the ticket or the Positions tab, when it filled: an
+ * Order or a close. Null for anything else (a refusal, a resting Order, a cancel, exits set),
+ * which the panel that asked shows itself.
+ */
+export function describeReply(
+  command: PaperCommand,
+  result: PaperResult,
+  steps: Increments | null,
+): Told | null {
+  if (!('filled' in result) || !result.filled || command.do === 'exits') return null
+  const { did, at } = fillText(result, steps)
+  const levels = result.levels === 1 ? '1 Level' : `${result.levels} Levels`
+  const closed = command.do === 'close'
+  return {
+    title: closed ? 'Position closed' : 'Order filled',
+    body: `${did}${at}${steps ? ` across ${levels}` : ''}, fee ${formatMoney(result.fee)}`,
+    tone: result.side === 'buy' ? 'up' : 'down',
+    said: closed
+      ? `${result.market} Position closed: ${lower(did)}.`
+      : `Order filled: ${lower(did)}.`,
+  }
+}

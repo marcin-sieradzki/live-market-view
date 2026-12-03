@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest'
+import type { AccountView, Increments, PositionValue } from '../session/protocol.ts'
+import { chartLines } from './trading-lines.ts'
+
+const steps: Increments = { price: '0.01', size: '0.00000001' }
+
+const long: PositionValue = {
+  market: 'BTC-USD',
+  side: 'long',
+  size: 3_090_000,
+  leverage: 3,
+  entry: 9_708_950,
+  mid: 9_706_250,
+  margin: 1_000_000_000,
+  unrealised: -830_000,
+  liquidation: 6_505_159,
+  takeProfit: 9_747_800,
+  stopLoss: 9_679_800,
+}
+
+function account(positions: PositionValue[], orders: AccountView['orders'] = []): AccountView {
+  return { balance: 0, equity: 0, unrealised: 0, positions, orders }
+}
+
+describe('the Paper account’s lines on the chart (ADR 0017)', () => {
+  it('draws a Position’s entry, Take-profit, Stop-loss and liquidation, with what each would make', () => {
+    expect(chartLines(account([long]), 'BTC-USD', steps)).toEqual([
+      { kind: 'liquidation', price: 6_505_159, label: 'Liquidation', tag: 'LIQ' },
+      { kind: 'stop-loss', price: 9_679_800, label: 'Stop-loss -$9.01', tag: 'SL' },
+      { kind: 'take-profit', price: 9_747_800, label: 'Take-profit +$12.00', tag: 'TP' },
+      { kind: 'entry', price: 9_708_950, label: 'Long 0.03090 BTC · 3x', tag: 'ENTRY' },
+    ])
+  })
+
+  it('works out a short’s exits the other way round, and leaves out what is unset', () => {
+    const short: PositionValue = {
+      ...long,
+      side: 'short',
+      leverage: 1,
+      takeProfit: 9_679_800,
+      stopLoss: null,
+      liquidation: null,
+    }
+    expect(chartLines(account([short]), 'BTC-USD', steps)).toEqual([
+      { kind: 'take-profit', price: 9_679_800, label: 'Take-profit +$9.01', tag: 'TP' },
+      { kind: 'entry', price: 9_708_950, label: 'Short 0.03090 BTC · 1x', tag: 'ENTRY' },
+    ])
+  })
+
+  it('draws resting limit Orders, and only the shown Market’s', () => {
+    const order = {
+      id: 1,
+      market: 'BTC-USD',
+      side: 'buy',
+      size: 1_032_000,
+      price: 9_689_000,
+      placedAt: 0,
+      mid: null,
+      takeProfit: null,
+      stopLoss: null,
+    } as const
+    const eth = { ...order, id: 2, market: 'ETH-USD' } as const
+    const lines = chartLines(account([], [order, eth]), 'BTC-USD', steps)
+    expect(lines).toEqual([
+      { kind: 'limit', price: 9_689_000, label: 'Buy limit 0.01032 BTC', tag: 'LIMIT' },
+    ])
+    expect(chartLines(account([long]), 'ETH-USD', steps)).toEqual([])
+  })
+
+  it('draws nothing without an account or increments', () => {
+    expect(chartLines(null, 'BTC-USD', steps)).toEqual([])
+    expect(chartLines(account([long]), 'BTC-USD', null)).toEqual([])
+  })
+})

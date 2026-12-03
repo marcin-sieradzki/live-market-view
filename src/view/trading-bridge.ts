@@ -1,4 +1,5 @@
 import type {
+  AccountEvent,
   AccountView,
   Increments,
   MarketId,
@@ -6,6 +7,8 @@ import type {
   TicketEstimate,
   ToWorker,
 } from '../session/protocol.ts'
+import type { ChartLayout } from './chart-painter.ts'
+import type { Palette } from './palette.ts'
 
 /** What the trading chunk does when the frame loop calls on it. */
 export interface TradingView {
@@ -13,6 +16,16 @@ export interface TradingView {
   reply(id: number, result: PaperResult): void
   /** The worker was restarted: Orders it was asked for will get no answer. */
   restarted(): void
+  /** Toasts for the `news` waiting, emptying it; returns what to announce (ADR 0014 addition). */
+  tell(): string[]
+  /** The Paper account's lines for the shown Market, on the chart's top canvas (ADR 0012). */
+  lines(
+    ctx: CanvasRenderingContext2D,
+    layout: ChartLayout,
+    market: MarketId,
+    increment: string,
+    palette: Palette,
+  ): void
 }
 
 /**
@@ -25,6 +38,8 @@ export const trading = {
   /** What the ticket's typed Order would get on the live Book, as the worker last sent it. */
   estimate: null as TicketEstimate | null,
   markets: null as Record<MarketId, { increments: Increments | null }> | null,
+  /** What the account did by itself, from Frame updates, until the trading chunk tells it. */
+  news: [] as AccountEvent[],
   post: null as ((message: ToWorker) => void) | null,
   view: null as TradingView | null,
 }

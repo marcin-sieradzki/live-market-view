@@ -36,6 +36,7 @@ import {
 } from './chart-view.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import type { Palette } from './palette.ts'
+import { trading } from './trading-bridge.ts'
 import { useUi } from './ui-store.ts'
 
 // The chart's two canvases (ADR 0012), attached by the React shell through ref callbacks.
@@ -466,6 +467,8 @@ export function createChart() {
       if (layout && forming && increment) {
         // One pulse every 1.4 s, well under three flashes a second.
         const pulse = reducedMotion.matches ? null : (now % 1400) / 1400
+        // Under the live price, so its pill stays readable where they meet.
+        trading.view?.lines(topCtx, layout, market, increment, palette)
         paintTop(topCtx, layout, forming, increment, palette, live, pulse)
         if (keyStart !== null) {
           const candle = candles[firstFrom(candles, keyStart)]

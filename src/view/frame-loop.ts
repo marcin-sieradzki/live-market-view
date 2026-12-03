@@ -75,7 +75,7 @@ export function attachAnnouncer(element: HTMLElement | null): void {
   announcer = element
 }
 
-function announce(lines: string[]): void {
+export function announce(lines: string[]): void {
   if (!announcer || lines.length === 0) return
   let text = lines.join(' ')
   // The same words again (P pressed twice) would not be read; a trailing space makes them new.
@@ -178,6 +178,8 @@ export function startFrameLoop(
       connection = update.connection
       if (!update.reset) said.push(`Connection ${connection}.`)
     }
+    if (update.news) trading.news.push(...update.news)
+    if (trading.view && trading.news.length > 0) said.push(...trading.view.tell())
     announce(said)
     if (update.account) trading.account = update.account
     if (update.estimate !== undefined) trading.estimate = update.estimate

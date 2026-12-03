@@ -356,3 +356,83 @@ describe('Take-profit and Stop-loss through the Session (ADR 0017)', () => {
     expect(session.takeFrameUpdate()?.account?.positions[0]).toMatchObject({ takeProfit: null })
   })
 })
+
+describe('what the Paper account did, in the Frame update (ADR 0017)', () => {
+  const book = (seq: number, bid: number, ask: number): MarketEvent => ({
+    kind: 'book',
+    seq,
+    receivedAt: T0 + seq,
+    market: 'BTC-USD',
+    snapshot: true,
+    bids: [bid, 1_000_000_000],
+    asks: [ask, 1_000_000_000],
+  })
+
+  async function trading() {
+    const session = createSession({ now: () => T0 })
+    session.receive({
+      kind: 'increments',
+      receivedAt: T0,
+      market: 'BTC-USD',
+      increments: { price: '0.01', size: '0.00000001' },
+    })
+    session.receive(book(1, 9999, 10000))
+    session.attachPaper(await createPaperDesk({ storage: null }))
+    session.takeFrameUpdate()
+    return session
+  }
+
+  it('carries a Liquidation once, in the next Frame update only', async () => {
+    const session = await trading()
+    session.trade({
+      do: 'order',
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: 100_000_000 },
+      leverage: 10,
+    })
+    expect(session.takeFrameUpdate()?.news).toBeUndefined()
+    session.receive(book(2, 9040, 9041))
+    expect(session.takeFrameUpdate()?.news).toMatchObject([
+      { reason: 'liquidation', market: 'BTC-USD', side: 'long' },
+    ])
+    session.receive(book(3, 9040, 9042))
+    expect(session.takeFrameUpdate()?.news).toBeUndefined()
+  })
+
+  it('carries a Take-profit and a resting Order filled by the same Trade together', async () => {
+    const session = await trading()
+    session.trade({
+      do: 'order',
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: 100_000_000 },
+      takeProfit: 10500,
+    })
+    session.trade({
+      do: 'limit',
+      market: 'BTC-USD',
+      side: 'sell',
+      price: 10400,
+      size: { usd: 104_000_000 },
+    })
+    session.takeFrameUpdate()
+    session.receive(tradeAt(T0 + 5, 10600))
+    const news = session.takeFrameUpdate()?.news
+    expect(news?.map((n) => n.reason)).toEqual(['take-profit', 'limit'])
+  })
+
+  it('carries nothing a Reset left unsaid', async () => {
+    const session = await trading()
+    session.trade({
+      do: 'order',
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: 100_000_000 },
+      leverage: 10,
+    })
+    session.receive(book(2, 9040, 9041))
+    session.resetPaper()
+    expect(session.takeFrameUpdate()?.news).toBeUndefined()
+  })
+})

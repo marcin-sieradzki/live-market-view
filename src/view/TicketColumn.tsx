@@ -35,6 +35,7 @@ import {
   type SizeUnit,
 } from './ticket-estimate.ts'
 import { TICKET_PLACE } from './trading-frames.ts'
+import { movedCount, useAccountMoved } from './trading-toasts.tsx'
 import { useUi } from './ui-store.ts'
 
 const BASE: Record<MarketId, string> = { 'BTC-USD': 'BTC', 'ETH-USD': 'ETH' }
@@ -203,7 +204,15 @@ function Ticket() {
   const [unit, setUnit] = useState<SizeUnit>('usd')
   const [takeProfit, setTakeProfit] = useState('')
   const [stopLoss, setStopLoss] = useState('')
-  const [note, setNote] = useState<{ text: string; kind: 'done' | 'block' } | null>(null)
+  const moved = useAccountMoved()
+  // The result line drops itself once the account moved on: the Order it names was cancelled or
+  // filled, or the Position closed (it would no longer be true).
+  const [said, setSaid] = useState<{ text: string; kind: 'done' | 'block'; at: number } | null>(
+    null,
+  )
+  const note = said?.at === moved ? said : null
+  const setNote = (next: { text: string; kind: 'done' | 'block' }) =>
+    setSaid({ ...next, at: movedCount() })
   const [placing, setPlacing] = useState(false)
   const [leverage, setLeverage] = useState(1)
   const base = BASE[market]

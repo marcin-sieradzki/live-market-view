@@ -77,6 +77,8 @@ export interface PaperDesk {
    * changes liquidate here (ADR 0017).
    */
   apply(event: MarketEvent, live: MarketState): AccountEvent[]
+  /** What `apply` did since the last call, oldest first; each event is given once. */
+  news(): AccountEvent[]
 }
 
 export interface SessionOptions {
@@ -242,6 +244,11 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
         update ??= { markets: {} }
         update.estimate = estimate
         sentEstimate = estimateJson
+      }
+      const news = paper?.news()
+      if (news?.length) {
+        update ??= { markets: {} }
+        update.news = news
       }
       const next = clock()
       if (next && !sameClock(next, sentClock)) {

@@ -9,6 +9,7 @@ import {
   placeMarketOrder,
   setExits,
   valueAccount,
+  type AccountEvent,
   type PaperAccount,
 } from '../market/paper-account.ts'
 import { restoreAccount, saveAccount } from './saved-account.ts'
@@ -38,6 +39,8 @@ export async function createPaperDesk({
   now = Date.now,
 }: PaperDeskOptions): Promise<PaperDesk & { saving(): Promise<void> }> {
   let account: PaperAccount = createPaperAccount()
+  /** What the account did by itself since the Session last asked, for toasts and announcements. */
+  let news: AccountEvent[] = []
   let kept = storage
   if (kept) {
     try {
@@ -107,11 +110,18 @@ export async function createPaperDesk({
     apply(event, live) {
       const happened = applyMarketEvent(account, live, event)
       if (happened.length > 0) changed()
+      news.push(...happened)
       return happened
+    },
+    news() {
+      const told = news
+      news = []
+      return told
     },
     estimate: (ticket, live) => estimateTicket(account, live, ticket),
     reset() {
       account = createPaperAccount()
+      news = []
       changed()
     },
     value(live) {

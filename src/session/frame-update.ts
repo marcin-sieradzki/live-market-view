@@ -20,7 +20,7 @@ import {
 } from '../market/market-state.ts'
 import { topLevels, type BookSide } from '../market/book.ts'
 import { tradesSince } from '../market/trade-ring.ts'
-import type { AccountValue, TicketEstimate } from '../market/paper-account.ts'
+import type { AccountEvent, AccountValue, TicketEstimate } from '../market/paper-account.ts'
 
 /** The Paper account as the view gets it: `inMemory` when the browser gives it no storage. */
 export type AccountView = AccountValue & { inMemory?: true }
@@ -118,6 +118,11 @@ export interface FrameUpdate {
    * once the ticket asks for no estimate.
    */
   estimate?: TicketEstimate | null
+  /**
+   * What the Paper account did by itself since the last Frame update (Fills of resting Orders,
+   * Take-profits, Stop-losses, Liquidations), each sent once, for toasts and announcements.
+   */
+  news?: AccountEvent[]
   /**
    * The view must drop all it kept (Candles, Book rows, last price) before applying this update:
    * the source changed or Replay seeked, and this update starts the new state from scratch.

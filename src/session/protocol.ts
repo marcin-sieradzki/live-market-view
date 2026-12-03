@@ -31,9 +31,13 @@ export { REPLAY_SPEEDS } from './session.ts'
 export type { PaperCommand, PaperResult } from './session.ts'
 export { MAX_LEVERAGE, MAX_ORDERS, MIN_ORDER } from '../market/paper-account.ts'
 export type {
+  AccountEvent,
   AccountValue,
+  Closed,
   Estimate,
   ExitsResult,
+  FilledResult,
+  LimitFill,
   OrderResult,
   OrderSide,
   OrderValue,
