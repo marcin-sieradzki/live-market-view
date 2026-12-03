@@ -8,3 +8,11 @@ Two rules keep this off the hot path (ADR 0002):
 - A ui-sdk component that shows a live value, such as the scrubber's Playhead, gets a new value from React at most four times a second; anything that must move every Frame is painted by the loop.
 
 The 150 KB gzipped bundle budget stays; if ui-sdk pushes past it, that is a finding for the README, not a reason to raise the budget silently.
+
+## Where we left design D for contrast
+
+Measured by `scripts/contrast.mjs`, which runs in `npm run check`:
+
+- The price pill's tint peaks at `--tint-peak` (16% dark, 6% light), not design D's 20%: at 20% the change text fell to 3.7:1 in light.
+- The light theme's live accent is a darker gradient (`#2f6fdc` → `#7c5ce6` → `#c93d8a`); design D's reached only 2.7:1 on white, below 3:1 for the price line, dot and tab underline.
+- The focus ring uses `--acc`, not `--live-1`, which was 2.6:1 on white.
