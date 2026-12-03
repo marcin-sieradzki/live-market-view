@@ -109,7 +109,7 @@ export async function createPaperDesk({
   const run = (command: Exclude<PaperCommand, { do: 'exits' }>, live: MarketState) => {
     switch (command.do) {
       case 'close':
-        return closePosition(account, live, command.market)
+        return closePosition(account, live, command.market, now())
       case 'cancel':
         return cancelOrder(account, live, command.id)
       case 'limit': {
@@ -119,14 +119,19 @@ export async function createPaperDesk({
       }
       case 'order': {
         const { market, side, size, leverage, takeProfit, stopLoss } = command
-        return placeMarketOrder(account, live, {
-          market,
-          side,
-          size,
-          leverage,
-          takeProfit,
-          stopLoss,
-        })
+        return placeMarketOrder(
+          account,
+          live,
+          {
+            market,
+            side,
+            size,
+            leverage,
+            takeProfit,
+            stopLoss,
+          },
+          now(),
+        )
       }
     }
   }

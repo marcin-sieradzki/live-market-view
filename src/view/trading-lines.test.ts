@@ -19,7 +19,8 @@ const long: PositionValue = {
 }
 
 function account(positions: PositionValue[], orders: AccountView['orders'] = []): AccountView {
-  return { balance: 0, equity: 0, unrealised: 0, positions, orders }
+  const stats = {} as AccountView['stats']
+  return { balance: 0, equity: 0, unrealised: 0, positions, orders, history: [], stats }
 }
 
 describe('the Paper account’s lines on the chart (ADR 0017)', () => {

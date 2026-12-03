@@ -66,6 +66,20 @@ function EstimateRow({ label, field, warn }: { label: string; field: string; war
 
 type OrderType = 'market' | 'limit'
 
+/**
+ * Why the ticket is off, or null when it trades: it trades on the live Feed only, while live
+ * Positions keep being checked in the worker (ADR 0017).
+ */
+function useTicketOff(): string | null {
+  return useUi((s) => {
+    if (s.stress !== null)
+      return 'Trading is off in Stress mode: it plays a Recording, not the live Market.'
+    if (s.replaying)
+      return 'Trading is off during Replay: go Back to live to trade. Your live Positions are still checked.'
+    return null
+  })
+}
+
 function isSide(value: string | null): value is OrderSide {
   return value === 'buy' || value === 'sell'
 }
@@ -220,6 +234,8 @@ function Ticket() {
   const priceId = useId()
   const exitsId = useId()
   const sizeUnit = unit === 'usd' ? 'USD' : base
+  const off = useTicketOff()
+  const offId = useId()
 
   const typed = sizeFrom(size, unit, market)
   const exits = exitsFrom(market, takeProfit, stopLoss)
@@ -249,7 +265,7 @@ function Ticket() {
 
   const place = async (event: FormEvent) => {
     event.preventDefault()
-    if (placing) return
+    if (placing || off) return
     if (!typed) {
       const example = unit === 'usd' ? 'USD, such as 250' : `${base}, such as 0.01`
       setNote({ text: `Type a size in ${example}.`, kind: 'block' })
@@ -292,232 +308,246 @@ function Ticket() {
       onSubmit={place}
       className="flex flex-col gap-2.5 p-3"
       aria-label={`${base} ${type} Order`}
+      aria-describedby={off ? offId : undefined}
     >
-      <SegmentedControl
-        aria-label="Side"
-        value={side}
-        onValueChange={(value) => {
-          if (isSide(value)) setSide(value)
-        }}
-        className="grid grid-cols-2 rounded-[11px] border-hair bg-raise p-[3px]"
-      >
-        <SegmentedControlIndicator
-          className={cn('rounded-[8px] border-0', side === 'buy' ? 'bg-up' : 'bg-down')}
-        />
-        <SegmentedControlItem
-          value="buy"
-          className="h-8 text-[14px] font-semibold text-mut data-checked:text-panel"
-        >
-          Buy / Long
-        </SegmentedControlItem>
-        <SegmentedControlItem
-          value="sell"
-          className="h-8 text-[14px] font-semibold text-mut data-checked:text-panel"
-        >
-          Sell / Short
-        </SegmentedControlItem>
-      </SegmentedControl>
-      <div className="flex items-center justify-between gap-2">
-        <SegmentedControl
-          aria-label="Order type"
-          value={type}
-          onValueChange={(value) => {
-            if (isType(value)) setType(value)
-          }}
-          className="grid w-[150px] grid-cols-2 rounded-[9px] border-hair bg-raise p-[2px]"
-        >
-          <SegmentedControlIndicator className="rounded-[7px] border-0 bg-panel shadow-[0_0_0_1px_var(--hair)]" />
-          <SegmentedControlItem value="market" className={SEG_ITEM}>
-            Market
-          </SegmentedControlItem>
-          <SegmentedControlItem value="limit" className={SEG_ITEM}>
-            Limit
-          </SegmentedControlItem>
-        </SegmentedControl>
-        <SegmentedControl
-          aria-label="Size in"
-          value={unit}
-          onValueChange={(value) => {
-            if (isUnit(value)) switchUnit(value)
-          }}
-          className="rounded-[9px] border-hair bg-raise p-0.5"
-        >
-          <SegmentedControlIndicator className="rounded-[7px] border-0 bg-panel shadow-[inset_0_0_0_1px_var(--hair)]" />
-          <SegmentedControlItem value="usd" className={SEGMENT}>
-            USD
-          </SegmentedControlItem>
-          <SegmentedControlItem value="base" className={SEGMENT}>
-            {base}
-          </SegmentedControlItem>
-        </SegmentedControl>
-      </div>
-      <div ref={attachEstimate} className="flex flex-col gap-1">
-        <label htmlFor={sizeId} className={LABEL}>
-          Size
-        </label>
-        <div className="relative flex">
-          <input
-            id={sizeId}
-            value={size}
-            onChange={(event) => setSize(event.target.value)}
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder={unit === 'usd' ? '1,000' : '0.01'}
-            aria-describedby={`${sizeId}-hint`}
-            className="font-number h-[34px] w-full min-w-0 rounded-[9px] border-0 bg-raise ps-2.5 pe-12 text-[13px] text-fg shadow-[inset_0_0_0_1px_var(--hair)] placeholder:text-mut"
-          />
-          <span className="font-number pointer-events-none absolute end-2.5 top-0 flex h-[34px] items-center text-[11.5px] text-mut">
-            {sizeUnit}
-          </span>
-        </div>
+      {off && (
         <p
-          id={`${sizeId}-hint`}
-          data-estimate="hint"
-          className="font-number m-0 min-h-[16px] text-[11.5px] text-mut tabular-nums"
-        />
-        <div className="grid grid-cols-4 gap-1.5">
-          {SHARES.map((percent) => (
-            <Button
-              key={percent}
-              type="button"
-              onClick={() => share(percent)}
-              aria-label={`${percent}% of what is available`}
-              className={cn(MINI, 'font-number bg-raise text-fg')}
-            >
-              {percent}%
-            </Button>
-          ))}
+          id={offId}
+          className="m-0 rounded-[10px] bg-raise p-2.5 text-[12px] leading-[1.35] text-fg shadow-[inset_0_0_0_1px_var(--hair)]"
+        >
+          {off}
+        </p>
+      )}
+      <fieldset
+        disabled={off !== null}
+        className="m-0 flex min-w-0 flex-col gap-2.5 border-0 p-0 disabled:opacity-50"
+      >
+        <SegmentedControl
+          aria-label="Side"
+          value={side}
+          onValueChange={(value) => {
+            if (isSide(value)) setSide(value)
+          }}
+          className="grid grid-cols-2 rounded-[11px] border-hair bg-raise p-[3px]"
+        >
+          <SegmentedControlIndicator
+            className={cn('rounded-[8px] border-0', side === 'buy' ? 'bg-up' : 'bg-down')}
+          />
+          <SegmentedControlItem
+            value="buy"
+            className="h-8 text-[14px] font-semibold text-mut data-checked:text-panel"
+          >
+            Buy / Long
+          </SegmentedControlItem>
+          <SegmentedControlItem
+            value="sell"
+            className="h-8 text-[14px] font-semibold text-mut data-checked:text-panel"
+          >
+            Sell / Short
+          </SegmentedControlItem>
+        </SegmentedControl>
+        <div className="flex items-center justify-between gap-2">
+          <SegmentedControl
+            aria-label="Order type"
+            value={type}
+            onValueChange={(value) => {
+              if (isType(value)) setType(value)
+            }}
+            className="grid w-[150px] grid-cols-2 rounded-[9px] border-hair bg-raise p-[2px]"
+          >
+            <SegmentedControlIndicator className="rounded-[7px] border-0 bg-panel shadow-[0_0_0_1px_var(--hair)]" />
+            <SegmentedControlItem value="market" className={SEG_ITEM}>
+              Market
+            </SegmentedControlItem>
+            <SegmentedControlItem value="limit" className={SEG_ITEM}>
+              Limit
+            </SegmentedControlItem>
+          </SegmentedControl>
+          <SegmentedControl
+            aria-label="Size in"
+            value={unit}
+            onValueChange={(value) => {
+              if (isUnit(value)) switchUnit(value)
+            }}
+            className="rounded-[9px] border-hair bg-raise p-0.5"
+          >
+            <SegmentedControlIndicator className="rounded-[7px] border-0 bg-panel shadow-[inset_0_0_0_1px_var(--hair)]" />
+            <SegmentedControlItem value="usd" className={SEGMENT}>
+              USD
+            </SegmentedControlItem>
+            <SegmentedControlItem value="base" className={SEGMENT}>
+              {base}
+            </SegmentedControlItem>
+          </SegmentedControl>
         </div>
-      </div>
-      {type === 'limit' && (
-        <div className="flex flex-col gap-1">
-          <label htmlFor={priceId} className={LABEL}>
-            Limit price
+        <div ref={attachEstimate} className="flex flex-col gap-1">
+          <label htmlFor={sizeId} className={LABEL}>
+            Size
           </label>
           <div className="relative flex">
             <input
-              id={priceId}
-              value={limit}
-              onChange={(event) => setLimit(event.target.value)}
+              id={sizeId}
+              value={size}
+              onChange={(event) => setSize(event.target.value)}
               inputMode="decimal"
               autoComplete="off"
-              placeholder="Price"
-              className={INPUT}
+              placeholder={unit === 'usd' ? '1,000' : '0.01'}
+              aria-describedby={`${sizeId}-hint`}
+              className="font-number h-[34px] w-full min-w-0 rounded-[9px] border-0 bg-raise ps-2.5 pe-12 text-[13px] text-fg shadow-[inset_0_0_0_1px_var(--hair)] placeholder:text-mut"
             />
-            <span className={SUFFIX}>USD</span>
+            <span className="font-number pointer-events-none absolute end-2.5 top-0 flex h-[34px] items-center text-[11.5px] text-mut">
+              {sizeUnit}
+            </span>
+          </div>
+          <p
+            id={`${sizeId}-hint`}
+            data-estimate="hint"
+            className="font-number m-0 min-h-[16px] text-[11.5px] text-mut tabular-nums"
+          />
+          <div className="grid grid-cols-4 gap-1.5">
+            {SHARES.map((percent) => (
+              <Button
+                key={percent}
+                type="button"
+                onClick={() => share(percent)}
+                aria-label={`${percent}% of what is available`}
+                className={cn(MINI, 'font-number bg-raise text-fg')}
+              >
+                {percent}%
+              </Button>
+            ))}
           </div>
         </div>
-      )}
-      <Slider
-        min={1}
-        max={MAX_LEVERAGE}
-        step={1}
-        value={leverage}
-        format={(value: number) => `${value}x`}
-        onValueChange={(value) => {
-          if (typeof value === 'number') setLeverage(value)
-        }}
-        className="min-w-0 gap-1"
-      >
-        <div className="flex items-baseline justify-between">
-          <span className={LABEL} aria-hidden="true">
-            Leverage
-          </span>
-          <span className="font-number text-[12px] font-semibold">{leverage}x</span>
-        </div>
-        <SliderControl className="h-5">
-          <SliderTrack className="h-1.5 rounded-full bg-grid">
-            <SliderIndicator className="rounded-full bg-acc" />
-            <SliderThumb
-              aria-label="Leverage"
-              className="size-4 border-2 border-panel bg-acc shadow-[0_0_0_1px_var(--acc)]"
-            />
-          </SliderTrack>
-        </SliderControl>
-        <div
-          aria-hidden="true"
-          className="font-number flex justify-between px-[5px] text-[10.5px] text-mut"
-        >
-          {LEVERAGE_TICKS.map((tick) => (
-            <span key={tick}>{tick}</span>
-          ))}
-        </div>
-      </Slider>
-      <div className="grid grid-cols-2 gap-2">
-        <div className="flex flex-col gap-1">
-          <label htmlFor={`${exitsId}-tp`} className={LABEL}>
-            Take-profit
-          </label>
-          <input
-            id={`${exitsId}-tp`}
-            value={takeProfit}
-            onChange={(event) => setTakeProfit(event.target.value)}
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="Optional"
-            className={PRICE_INPUT}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor={`${exitsId}-sl`} className={LABEL}>
-            Stop-loss
-          </label>
-          <input
-            id={`${exitsId}-sl`}
-            value={stopLoss}
-            onChange={(event) => setStopLoss(event.target.value)}
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="Optional"
-            className={PRICE_INPUT}
-          />
-        </div>
-      </div>
-      {type === 'market' ? (
-        <div
-          ref={attachEstimate}
-          className="flex flex-col gap-1 rounded-[10px] bg-raise p-2.5 text-[12px] leading-[1.35]"
-        >
-          <dl aria-label="Estimate against the live Book" className="m-0 flex flex-col gap-1">
-            <EstimateRow label="Estimated fill price" field="price" />
-            <EstimateRow label="Slippage, walking the Book" field="slippage" />
-            <EstimateRow label="Fee 0.05% taker" field="fee" />
-            <EstimateRow label="Margin required" field="margin" />
-            <EstimateRow label="Liquidation price" field="liquidation" warn />
-          </dl>
-          <p data-estimate="reason" hidden className="m-0 pt-0.5 text-down" />
-        </div>
-      ) : (
-        <p className="m-0 text-[12px] leading-[1.35] text-mut">
-          Rests until a real Trade prints through its price, then fills at it. Fee 0.02%; a price
-          that crosses the Book fills at once at 0.05%.
-        </p>
-      )}
-      <Button
-        type="submit"
-        disabled={placing}
-        className={cn(
-          'h-10 rounded-[11px] border-0 text-[14px] font-semibold',
-          side === 'buy' ? 'bg-up text-panel' : 'bg-down text-panel',
+        {type === 'limit' && (
+          <div className="flex flex-col gap-1">
+            <label htmlFor={priceId} className={LABEL}>
+              Limit price
+            </label>
+            <div className="relative flex">
+              <input
+                id={priceId}
+                value={limit}
+                onChange={(event) => setLimit(event.target.value)}
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder="Price"
+                className={INPUT}
+              />
+              <span className={SUFFIX}>USD</span>
+            </div>
+          </div>
         )}
-      >
-        {side === 'buy' ? 'Buy / Long' : 'Sell / Short'} {base}
-      </Button>
-      <p
-        data-kind={note?.kind}
-        className="m-0 min-h-[17px] text-[12px] leading-[1.35] text-mut data-[kind=block]:text-down data-[kind=done]:text-fg"
-      >
-        {note?.text}
-      </p>
-      <div
-        ref={attachAccount}
-        className="font-number flex justify-between text-[12px] text-mut tabular-nums"
-      >
-        <span>Available</span>
-        <span data-account="balance" className="text-fg">
-          —
-        </span>
-      </div>
+        <Slider
+          min={1}
+          max={MAX_LEVERAGE}
+          step={1}
+          value={leverage}
+          format={(value: number) => `${value}x`}
+          onValueChange={(value) => {
+            if (typeof value === 'number') setLeverage(value)
+          }}
+          className="min-w-0 gap-1"
+        >
+          <div className="flex items-baseline justify-between">
+            <span className={LABEL} aria-hidden="true">
+              Leverage
+            </span>
+            <span className="font-number text-[12px] font-semibold">{leverage}x</span>
+          </div>
+          <SliderControl className="h-5">
+            <SliderTrack className="h-1.5 rounded-full bg-grid">
+              <SliderIndicator className="rounded-full bg-acc" />
+              <SliderThumb
+                aria-label="Leverage"
+                className="size-4 border-2 border-panel bg-acc shadow-[0_0_0_1px_var(--acc)]"
+              />
+            </SliderTrack>
+          </SliderControl>
+          <div
+            aria-hidden="true"
+            className="font-number flex justify-between px-[5px] text-[10.5px] text-mut"
+          >
+            {LEVERAGE_TICKS.map((tick) => (
+              <span key={tick}>{tick}</span>
+            ))}
+          </div>
+        </Slider>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="flex flex-col gap-1">
+            <label htmlFor={`${exitsId}-tp`} className={LABEL}>
+              Take-profit
+            </label>
+            <input
+              id={`${exitsId}-tp`}
+              value={takeProfit}
+              onChange={(event) => setTakeProfit(event.target.value)}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="Optional"
+              className={PRICE_INPUT}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor={`${exitsId}-sl`} className={LABEL}>
+              Stop-loss
+            </label>
+            <input
+              id={`${exitsId}-sl`}
+              value={stopLoss}
+              onChange={(event) => setStopLoss(event.target.value)}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="Optional"
+              className={PRICE_INPUT}
+            />
+          </div>
+        </div>
+        {type === 'market' ? (
+          <div
+            ref={attachEstimate}
+            className="flex flex-col gap-1 rounded-[10px] bg-raise p-2.5 text-[12px] leading-[1.35]"
+          >
+            <dl aria-label="Estimate against the live Book" className="m-0 flex flex-col gap-1">
+              <EstimateRow label="Estimated fill price" field="price" />
+              <EstimateRow label="Slippage, walking the Book" field="slippage" />
+              <EstimateRow label="Fee 0.05% taker" field="fee" />
+              <EstimateRow label="Margin required" field="margin" />
+              <EstimateRow label="Liquidation price" field="liquidation" warn />
+            </dl>
+            <p data-estimate="reason" hidden className="m-0 pt-0.5 text-down" />
+          </div>
+        ) : (
+          <p className="m-0 text-[12px] leading-[1.35] text-mut">
+            Rests until a real Trade prints through its price, then fills at it. Fee 0.02%; a price
+            that crosses the Book fills at once at 0.05%.
+          </p>
+        )}
+        <Button
+          type="submit"
+          disabled={placing}
+          className={cn(
+            'h-10 rounded-[11px] border-0 text-[14px] font-semibold',
+            side === 'buy' ? 'bg-up text-panel' : 'bg-down text-panel',
+          )}
+        >
+          {side === 'buy' ? 'Buy / Long' : 'Sell / Short'} {base}
+        </Button>
+        <p
+          data-kind={note?.kind}
+          className="m-0 min-h-[17px] text-[12px] leading-[1.35] text-mut data-[kind=block]:text-down data-[kind=done]:text-fg"
+        >
+          {off ? null : note?.text}
+        </p>
+        <div
+          ref={attachAccount}
+          className="font-number flex justify-between text-[12px] text-mut tabular-nums"
+        >
+          <span>Available</span>
+          <span data-account="balance" className="text-fg">
+            —
+          </span>
+        </div>
+      </fieldset>
     </form>
   )
 }

@@ -88,6 +88,25 @@ describe('catching up the time the tab was closed (ADR 0017)', () => {
     expect(account.balance).toBe(usd(10_000 - 0.05 - 5 - 0.0475))
   })
 
+  it('writes what it closed in the History at the Candle’s time', () => {
+    const account = long({ stopLoss: 9500 })
+    caughtUp(account, [candle(1, 10000, 10050, 9400, 9600)])
+    expect(account.history).toEqual([
+      {
+        reason: 'stop-loss',
+        market: 'BTC-USD',
+        side: 'long',
+        size: BTC,
+        entry: 10000,
+        exit: 9500,
+        fees: usd(0.05 + 0.0475),
+        pnl: usd(-5 - 0.05 - 0.0475),
+        at: SAVED + MINUTE,
+      },
+    ])
+    expect(account.stats).toMatchObject({ trades: 1, wins: 0, worst: usd(-5 - 0.05 - 0.0475) })
+  })
+
   it('closes a long at its Take-profit price when a Candle trades up through it', () => {
     const account = long({ takeProfit: 10500, stopLoss: 9500 })
     const events = caughtUp(account, [candle(1, 10000, 10600, 9900, 10550)])

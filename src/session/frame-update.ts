@@ -31,6 +31,9 @@ export type News = AccountEvent & { at?: number }
 /** The Paper account as the view gets it: `inMemory` when the browser gives it no storage. */
 export type AccountView = AccountValue & { inMemory?: true }
 
+/** The account in a Frame update: `history` only when a trade closed since the last one sent. */
+export type AccountUpdate = Omit<AccountView, 'history'> & { history?: AccountView['history'] }
+
 /** Levels per side the Book table shows (ADR 0002). */
 export const BOOK_ROWS = 16
 /** Rows of the Trades tab: the most Trades one Frame update carries per Market. */
@@ -118,7 +121,7 @@ export interface FrameUpdate {
   /** Present when it changed since the last Frame update. */
   clock?: SessionClock
   /** The Paper account valued at the Mid price, when any of it changed (ADR 0017). */
-  account?: AccountView
+  account?: AccountUpdate
   /**
    * What the ticket's typed Order would get on the live Book, when it changed (ADR 0017); null
    * once the ticket asks for no estimate.
@@ -201,7 +204,11 @@ function candleChange(series: CandleSeries, sent: CandlesSent): Candle[] | null 
 function sameAccount(a: AccountView, b: AccountView | null): boolean {
   if (!b || a.balance !== b.balance || a.equity !== b.equity || a.unrealised !== b.unrealised)
     return false
-  if (a.inMemory !== b.inMemory) return false
+  if (a.inMemory !== b.inMemory || a.history !== b.history) return false
+  for (const key in a.stats) {
+    const k = key as keyof AccountView['stats']
+    if (a.stats[k] !== b.stats[k]) return false
+  }
   if (a.positions.length !== b.positions.length || a.orders.length !== b.orders.length) return false
   const sameOrders = a.orders.every((o, i) => {
     const q = b.orders[i]!
@@ -221,7 +228,8 @@ function sameAccount(a: AccountView, b: AccountView | null): boolean {
       p.unrealised === q.unrealised &&
       p.liquidation === q.liquidation &&
       p.takeProfit === q.takeProfit &&
-      p.stopLoss === q.stopLoss
+      p.stopLoss === q.stopLoss &&
+      p.paused === q.paused
     )
   })
 }
@@ -260,8 +268,9 @@ export function createFrameUpdater() {
       const update: FrameUpdate = { markets: {} }
       let changed = false
       if (paper && !sameAccount(paper, account)) {
+        update.account =
+          paper.history === account?.history ? { ...paper, history: undefined } : paper
         account = paper
-        update.account = paper
         changed = true
       }
       if (received && (received.messages > 0 || received.events > 0)) {

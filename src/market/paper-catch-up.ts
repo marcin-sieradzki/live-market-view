@@ -99,7 +99,7 @@ function nextTrigger(
   if (position) {
     const long = position.side === 'long'
     const close = (reason: Closed['reason'], price: number) => () =>
-      closeAt(account, market, reason, price, increments)
+      closeAt(account, market, reason, price, increments, candle.start)
     const sl = position.stopLoss ?? null
     const tp = position.takeProfit ?? null
     const liquidation = liquidationOf(position, increments)
@@ -121,7 +121,7 @@ function nextTrigger(
       price: order.price,
       rank: 1,
       order,
-      fire: () => fillOrderAt(account, order, increments),
+      fire: () => fillOrderAt(account, order, increments, candle.start),
     })
   }
   // Nearest along the path first; one the price is already past is reached at once.

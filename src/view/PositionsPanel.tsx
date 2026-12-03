@@ -6,6 +6,7 @@ import { attachAccount, incrementsFor } from './account-panel.ts'
 import { cn } from './cn.ts'
 import { exitsFrom, PRICE_INPUT } from './exits.ts'
 import { formatUnits } from './format.ts'
+import { HistoryTable, StatsList } from './HistoryPanels.tsx'
 import { sendPaper } from './paper-commands.ts'
 import { trading } from './trading-bridge.ts'
 import { POSITIONS_PLACE } from './trading-frames.ts'
@@ -14,6 +15,10 @@ const HEAD =
   'px-3 pt-1.5 pb-1 text-right text-[10.5px] font-normal tracking-[0.07em] text-mut uppercase'
 const CELL = 'px-3 text-right whitespace-nowrap'
 const SIGNED = 'data-[sign=up]:text-up data-[sign=down]:text-down'
+const TAB =
+  'side-tab h-9 border-0 bg-transparent px-3.5 text-[14px] font-medium text-mut hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 data-[selected]:text-fg'
+const PANEL =
+  'relative min-h-0 flex-1 overflow-auto focus-visible:outline-2 focus-visible:outline-offset-[-2px]'
 const MINI =
   'h-[26px] rounded-[8px] border-0 bg-raise px-2.5 text-[12px] font-medium text-fg shadow-[inset_0_0_0_1px_var(--hair)]'
 
@@ -34,6 +39,14 @@ function PositionRow({
     <tr data-position={market} hidden className="h-8 shadow-[inset_0_1px_0_var(--hair)]">
       <th scope="row" className={cn(CELL, 'text-left font-semibold')}>
         {market}
+        <span
+          data-part="paused"
+          hidden
+          title="The Book is Stale: no Fill, Take-profit, Stop-loss or Liquidation until it is rebuilt."
+          className="ms-1.5 rounded-[6px] bg-raise px-1.5 py-px text-[11px] font-medium text-warn shadow-[inset_0_0_0_1px_var(--hair)]"
+        >
+          prices paused
+        </span>
       </th>
       <td className={CELL}>
         <span data-part="side" className={SIGNED} />{' '}
@@ -69,8 +82,6 @@ function PositionRow({
   )
 }
 
-const TAB =
-  'side-tab h-9 border-0 bg-transparent px-3.5 text-[14px] font-medium text-mut hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 data-[selected]:text-fg'
 const ORDER_SLOTS = Array.from({ length: MAX_ORDERS }, (_, i) => i)
 
 /**
@@ -185,7 +196,7 @@ function ExitsEditor({ market, onDone }: { market: MarketId; onDone(): void }) {
   )
 }
 
-/** Layout T2's panel under the chart (ADR 0017): the Paper account's Positions and Orders. */
+/** Layout T2's panel under the chart (ADR 0017): the Paper account's Positions, Orders, History and Stats. */
 export function PositionsPanel() {
   const [note, setNote] = useState<string | null>(null)
   const [editing, setEditing] = useState<MarketId | null>(null)
@@ -203,7 +214,7 @@ export function PositionsPanel() {
   }
   return (
     <section
-      aria-label="Paper account: Positions and Orders"
+      aria-label="Paper account: Positions, Orders and history"
       className={cn(
         'flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel',
         POSITIONS_PLACE,
@@ -226,11 +237,17 @@ export function PositionsPanel() {
               <span data-account="order-count">0</span>
             </span>
           </TabsTab>
+          <TabsTab value="history" className={TAB}>
+            History{' '}
+            <span ref={attachAccount} className="font-number text-[11px] text-mut">
+              <span data-account="trades">0</span>
+            </span>
+          </TabsTab>
+          <TabsTab value="stats" className={TAB}>
+            Stats
+          </TabsTab>
         </TabsList>
-        <TabsPanel
-          value="positions"
-          className="relative min-h-0 flex-1 overflow-auto focus-visible:outline-2 focus-visible:outline-offset-[-2px]"
-        >
+        <TabsPanel value="positions" keepMounted className={PANEL}>
           <div ref={attachAccount}>
             <table className="font-number w-full min-w-[980px] border-collapse text-[12px] tabular-nums">
               <caption className="sr-only">Open Positions, valued at the Mid price</caption>
@@ -332,6 +349,12 @@ export function PositionsPanel() {
             </p>
             {orderNote && <p className="m-0 px-3 pb-3 text-[12px] text-down">{orderNote}</p>}
           </div>
+        </TabsPanel>
+        <TabsPanel value="history" keepMounted className={PANEL}>
+          <HistoryTable />
+        </TabsPanel>
+        <TabsPanel value="stats" keepMounted className={PANEL}>
+          <StatsList />
         </TabsPanel>
       </Tabs>
     </section>
