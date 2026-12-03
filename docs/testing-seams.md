@@ -11,4 +11,6 @@ Tests cut in at these seams only. Each is fed from saved data, so no test calls 
 
 6. **Chart view**: the oldest and newest Candle, the plot width and pan or zoom input in, the visible range out. Catches zoom around a point, clamping and following Latest.
 
+7. **Paper account**: market events, Order commands and a clock in; balance, Positions, Orders, history, stats and announcements out (ADR 0017). Catches Book walking, trade-through limit fills, netting, margin, Take-profit, Stop-loss, Liquidation, fees, the Stale pause and catch-up from Candles. Pure, so tests call it directly.
+
 Painters and the React shell are checked by Playwright journeys on Marcin's computer, not by unit tests: a unit test of canvas calls would test the implementation, not what the person sees.
