@@ -35,8 +35,9 @@ const post = (message: FromWorker) => self.postMessage(message)
 /** The Paper account's chunk, loaded on the first Order or the first live Frame (ADR 0017). */
 let paperLoaded: Promise<void> | null = null
 const loadPaper = () =>
-  (paperLoaded ??= import('./session/trading.ts').then(({ createPaperDesk }) =>
-    session.attachPaper(createPaperDesk()),
+  (paperLoaded ??= import('./session/trading.ts').then(
+    async ({ createPaperDesk, openAccountStorage }) =>
+      session.attachPaper(await createPaperDesk({ storage: await openAccountStorage() })),
   ))
 
 async function trade(data: ToWorker & { type: 'paper' }) {
@@ -192,6 +193,9 @@ self.onmessage = (message: MessageEvent<ToWorker>) => {
       break
     case 'paper':
       void trade(data)
+      break
+    case 'paper-reset':
+      void loadPaper().then(() => session.resetPaper())
       break
     case 'export':
       void exportRecording()

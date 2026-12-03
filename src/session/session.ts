@@ -5,9 +5,10 @@ import {
   type MarketId,
   type MarketState,
 } from '../market/market-state.ts'
-import type { AccountValue, Closed, MarketOrder, OrderResult } from '../market/paper-account.ts'
+import type { Closed, MarketOrder, OrderResult } from '../market/paper-account.ts'
 import {
   createFrameUpdater,
+  type AccountView,
   type FrameUpdate,
   type SessionClock,
   type Wanted,
@@ -46,7 +47,9 @@ export type PaperCommand = ({ do: 'order' } & MarketOrder) | { do: 'close'; mark
  */
 export interface PaperDesk {
   trade(command: PaperCommand, live: MarketState): OrderResult
-  value(live: MarketState): AccountValue
+  /** Back to $10,000 with nothing open, and nothing of the old account kept. */
+  reset(): void
+  value(live: MarketState): AccountView
   /** A live market event, after market state took it: Liquidations happen here (ADR 0017). */
   apply(event: MarketEvent, live: MarketState): Closed[]
 }
@@ -179,6 +182,10 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
     trade(command: PaperCommand): OrderResult {
       if (!paper) return { filled: false, reason: 'The Paper account is still loading.' }
       return paper.trade(command, live)
+    },
+    /** Reset to $10,000 (ADR 0017). */
+    resetPaper(): void {
+      paper?.reset()
     },
     /** The Recording's window as a file (ADR 0005), with the Candles from before it. */
     exportRecording(): Promise<Uint8Array> {

@@ -228,9 +228,9 @@ describe('the Paper account in the Session', () => {
     asks: [ask, 1_000_000_000],
   })
 
-  it('liquidates a live Position on the Book change that crosses its liquidation price', () => {
+  it('liquidates a live Position on the Book change that crosses its liquidation price', async () => {
     const session = createSession({ now: () => T0 })
-    session.attachPaper(createPaperDesk())
+    session.attachPaper(await createPaperDesk({ storage: null }))
     session.receive({
       kind: 'increments',
       receivedAt: T0,
