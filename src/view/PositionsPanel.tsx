@@ -1,22 +1,35 @@
 import { Button } from '@ui-sdk/react/button'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs'
-import { useState } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { MARKETS, type MarketId } from '../session/protocol.ts'
-import { attachAccount } from './account-panel.ts'
+import { attachAccount, incrementsFor } from './account-panel.ts'
 import { cn } from './cn.ts'
+import { exitsFrom, PRICE_INPUT } from './exits.ts'
+import { formatUnits } from './format.ts'
 import { sendPaper } from './paper-commands.ts'
+import { trading } from './trading-bridge.ts'
 import { POSITIONS_PLACE } from './trading-frames.ts'
 
 const HEAD =
   'px-3 pt-1.5 pb-1 text-right text-[10.5px] font-normal tracking-[0.07em] text-mut uppercase'
 const CELL = 'px-3 text-right whitespace-nowrap'
 const SIGNED = 'data-[sign=up]:text-up data-[sign=down]:text-down'
+const MINI =
+  'h-[26px] rounded-[8px] border-0 bg-raise px-2.5 text-[12px] font-medium text-fg shadow-[inset_0_0_0_1px_var(--hair)]'
 
 /**
  * One row per Market, as there is one Position per Market (ADR 0017). The frame loop shows or
  * hides each and writes its cells; React only renders them and the Close button.
  */
-function PositionRow({ market, onClose }: { market: MarketId; onClose(market: MarketId): void }) {
+function PositionRow({
+  market,
+  onClose,
+  onEdit,
+}: {
+  market: MarketId
+  onClose(market: MarketId): void
+  onEdit(market: MarketId): void
+}) {
   return (
     <tr data-position={market} hidden className="h-8 shadow-[inset_0_1px_0_var(--hair)]">
       <th scope="row" className={cn(CELL, 'text-left font-semibold')}>
@@ -32,11 +45,22 @@ function PositionRow({ market, onClose }: { market: MarketId; onClose(market: Ma
       <td data-part="pnl" className={cn(CELL, SIGNED)} />
       <td data-part="margin" className={CELL} />
       <td data-part="liquidation" className={cn(CELL, 'text-warn')} />
+      <td className={CELL}>
+        <span data-part="tp" className="text-up" /> <span className="text-mut">/</span>{' '}
+        <span data-part="sl" className="text-down" />{' '}
+        <Button
+          onClick={() => onEdit(market)}
+          aria-label={`Edit the ${market} Take-profit and Stop-loss`}
+          className={cn(MINI, 'ms-1.5')}
+        >
+          Edit
+        </Button>
+      </td>
       <td className={cn(CELL, 'w-[72px]')}>
         <Button
           onClick={() => onClose(market)}
           aria-label={`Close the ${market} Position at market`}
-          className="h-[26px] rounded-[8px] border-0 bg-raise px-2.5 text-[12px] font-medium text-fg shadow-[inset_0_0_0_1px_var(--hair)]"
+          className={MINI}
         >
           Close
         </Button>
@@ -45,12 +69,94 @@ function PositionRow({ market, onClose }: { market: MarketId; onClose(market: Ma
   )
 }
 
+/** A Position's exits as typed text, filled from what the account last showed. */
+function typedExits(market: MarketId): { takeProfit: string; stopLoss: string } {
+  const position = trading.account?.positions.find((p) => p.market === market)
+  const steps = incrementsFor(market)
+  const text = (ticks: number | null | undefined) =>
+    ticks == null || !steps ? '' : formatUnits(ticks, steps.price)
+  return { takeProfit: text(position?.takeProfit), stopLoss: text(position?.stopLoss) }
+}
+
+/**
+ * Sets, changes or clears an open Position's Take-profit and Stop-loss. The typed prices are UI
+ * state (ADR 0016); the worker judges them against the Mid price.
+ */
+function ExitsEditor({ market, onDone }: { market: MarketId; onDone(): void }) {
+  const [typed, setTyped] = useState(() => typedExits(market))
+  const [note, setNote] = useState<string | null>(null)
+  const id = useId()
+  const save = async (takeProfit: string, stopLoss: string) => {
+    const exits = exitsFrom(market, takeProfit, stopLoss)
+    if ('reason' in exits) return setNote(exits.reason)
+    const result = await sendPaper({ do: 'exits', market, ...exits })
+    if (result.set) onDone()
+    else setNote(result.reason)
+  }
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    void save(typed.takeProfit, typed.stopLoss)
+  }
+  return (
+    <form
+      onSubmit={submit}
+      aria-label={`${market} Take-profit and Stop-loss`}
+      className="flex flex-wrap items-end gap-2 px-3 py-2.5 shadow-[inset_0_1px_0_var(--hair)]"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') onDone()
+      }}
+    >
+      <div className="flex w-[150px] flex-col gap-1">
+        <label htmlFor={`${id}-tp`} className={cn(HEAD, 'p-0 text-left')}>
+          {market} Take-profit
+        </label>
+        <input
+          id={`${id}-tp`}
+          value={typed.takeProfit}
+          onChange={(event) => setTyped({ ...typed, takeProfit: event.target.value })}
+          inputMode="decimal"
+          autoComplete="off"
+          placeholder="None"
+          autoFocus
+          className={PRICE_INPUT}
+        />
+      </div>
+      <div className="flex w-[150px] flex-col gap-1">
+        <label htmlFor={`${id}-sl`} className={cn(HEAD, 'p-0 text-left')}>
+          Stop-loss
+        </label>
+        <input
+          id={`${id}-sl`}
+          value={typed.stopLoss}
+          onChange={(event) => setTyped({ ...typed, stopLoss: event.target.value })}
+          inputMode="decimal"
+          autoComplete="off"
+          placeholder="None"
+          className={PRICE_INPUT}
+        />
+      </div>
+      <Button type="submit" className={cn(MINI, 'h-[34px] bg-fg text-panel')}>
+        Save
+      </Button>
+      <Button type="button" onClick={() => void save('', '')} className={cn(MINI, 'h-[34px]')}>
+        Clear both
+      </Button>
+      <Button type="button" onClick={onDone} className={cn(MINI, 'h-[34px]')}>
+        Cancel
+      </Button>
+      {note && <p className="m-0 basis-full text-[12px] text-down">{note}</p>}
+    </form>
+  )
+}
+
 /** Layout T2's panel under the chart (ADR 0017): the Paper account's Positions. */
 export function PositionsPanel() {
   const [note, setNote] = useState<string | null>(null)
+  const [editing, setEditing] = useState<MarketId | null>(null)
   const close = async (market: MarketId) => {
     const result = await sendPaper({ do: 'close', market })
     setNote(result.filled ? null : result.reason)
+    if (result.filled && editing === market) setEditing(null)
   }
   return (
     <section
@@ -80,7 +186,7 @@ export function PositionsPanel() {
           className="relative min-h-0 flex-1 overflow-auto focus-visible:outline-2 focus-visible:outline-offset-[-2px]"
         >
           <div ref={attachAccount}>
-            <table className="font-number w-full min-w-[760px] border-collapse text-[12px] tabular-nums">
+            <table className="font-number w-full min-w-[980px] border-collapse text-[12px] tabular-nums">
               <caption className="sr-only">Open Positions, valued at the Mid price</caption>
               <thead>
                 <tr>
@@ -106,7 +212,7 @@ export function PositionsPanel() {
                     Margin
                   </th>
                   <th scope="col" className={HEAD}>
-                    Liquidation
+                    Liquidation Take-profit / Stop-loss
                   </th>
                   <th scope="col" className={HEAD}>
                     <span className="sr-only">Close</span>
@@ -115,10 +221,13 @@ export function PositionsPanel() {
               </thead>
               <tbody>
                 {MARKETS.map((market) => (
-                  <PositionRow key={market} market={market} onClose={close} />
+                  <PositionRow key={market} market={market} onClose={close} onEdit={setEditing} />
                 ))}
               </tbody>
             </table>
+            {editing && (
+              <ExitsEditor key={editing} market={editing} onDone={() => setEditing(null)} />
+            )}
             <p data-account="empty" className="m-0 max-w-[60ch] px-3 py-4 text-[13px] text-mut">
               No open Positions. A filled Order opens one.
             </p>

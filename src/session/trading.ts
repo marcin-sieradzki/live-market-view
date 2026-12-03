@@ -5,6 +5,7 @@ import {
   createPaperAccount,
   estimateTicket,
   placeMarketOrder,
+  setExits,
   valueAccount,
   type PaperAccount,
 } from '../market/paper-account.ts'
@@ -66,13 +67,18 @@ export async function createPaperDesk({
   }
 
   return {
-    trade(command: PaperCommand, live: MarketState) {
+    trade(command: Exclude<PaperCommand, { do: 'exits' }>, live: MarketState) {
       const result =
         command.do === 'close'
           ? closePosition(account, live, command.market)
           : placeMarketOrder(account, live, command)
       if (result.filled) changed()
       return result
+    },
+    exits(exits, live) {
+      const set = setExits(account, live, exits)
+      if (set.set) changed()
+      return set
     },
     apply(event, live) {
       const closed = applyMarketEvent(account, live, event)

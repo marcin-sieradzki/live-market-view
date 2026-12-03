@@ -71,6 +71,8 @@ function paintPosition(row: HTMLElement, position: PositionValue | undefined): v
   setAttribute(part('pnl'), 'data-sign', sign(position.unrealised))
   write(part('margin'), formatMoney(position.margin))
   write(part('liquidation'), price(position.liquidation))
+  write(part('tp'), price(position.takeProfit))
+  write(part('sl'), price(position.stopLoss))
 }
 
 /** Writes what changed since the last Frame; cheap when nothing did. */

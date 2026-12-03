@@ -32,6 +32,9 @@ function sameKind(a: unknown, b: unknown): boolean {
 
 const isMoney = (value: unknown): value is number => Number.isSafeInteger(value)
 
+/** A Take-profit or Stop-loss: unset (none, or saved before they existed) or a price in ticks. */
+const isPrice = (value: unknown) => value == null || (isMoney(value) && value > 0)
+
 function isPosition(value: unknown): boolean {
   return (
     isRecord(value) &&
@@ -41,7 +44,9 @@ function isPosition(value: unknown): boolean {
     isMoney(value.cost) &&
     isMoney(value.margin) &&
     isMoney(value.leverage) &&
-    (value.leverage as number) >= 1
+    (value.leverage as number) >= 1 &&
+    isPrice(value.takeProfit) &&
+    isPrice(value.stopLoss)
   )
 }
 

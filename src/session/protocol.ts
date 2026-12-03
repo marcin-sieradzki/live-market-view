@@ -1,7 +1,7 @@
 import type { FrameUpdate, Wanted } from './frame-update.ts'
 import type { Increments, MarketEvent, MarketId } from '../market/market-state.ts'
-import type { PaperCommand, ReplayCommand } from './session.ts'
-import type { OrderResult, Ticket } from '../market/paper-account.ts'
+import type { PaperCommand, PaperResult, ReplayCommand } from './session.ts'
+import type { Ticket } from '../market/paper-account.ts'
 import type { StressSettings } from './stress.ts'
 
 export { INTERVAL_MS, INTERVALS, MARKETS } from '../market/market-state.ts'
@@ -28,11 +28,12 @@ export type {
   Wanted,
 } from './frame-update.ts'
 export { REPLAY_SPEEDS } from './session.ts'
-export type { PaperCommand } from './session.ts'
+export type { PaperCommand, PaperResult } from './session.ts'
 export { MAX_LEVERAGE, MIN_ORDER } from '../market/paper-account.ts'
 export type {
   AccountValue,
   Estimate,
+  ExitsResult,
   OrderResult,
   OrderSide,
   PositionValue,
@@ -114,7 +115,7 @@ export type FromWorker =
   | { type: 'stress-open' }
   | { type: 'raw'; text: string }
   /** What became of a Paper account command: filled, or refused and why. */
-  | { type: 'paper'; id: number; result: OrderResult }
+  | { type: 'paper'; id: number; result: PaperResult }
   /** The exported Recording file's bytes. */
   | { type: 'recording'; bytes: ArrayBuffer }
   /**
