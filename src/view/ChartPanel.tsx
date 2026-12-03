@@ -1,19 +1,66 @@
-import { attachCanvas } from './frame-loop.ts'
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from '@ui-sdk/react/segmented-control'
+import { INTERVALS, type Interval } from '../session/protocol.ts'
+import { attachBaseCanvas, attachTopCanvas } from './chart.ts'
 import { useUi } from './ui-store.ts'
+
+function isInterval(value: string | null): value is Interval {
+  return INTERVALS.includes(value as Interval)
+}
+
+function IntervalControl() {
+  const interval = useUi((s) => s.interval)
+  const setInterval = useUi((s) => s.setInterval)
+  return (
+    <SegmentedControl
+      aria-label="Candle interval"
+      value={interval}
+      onValueChange={(value) => {
+        if (isInterval(value)) setInterval(value)
+      }}
+      className="rounded-[9px] border-hair bg-raise"
+    >
+      <SegmentedControlIndicator className="rounded-[7px] border-0 bg-fg" />
+      {INTERVALS.map((id) => (
+        <SegmentedControlItem
+          key={id}
+          value={id}
+          className="font-number h-8 px-3 text-[13px] font-medium text-mut data-checked:text-panel"
+        >
+          {id}
+        </SegmentedControlItem>
+      ))}
+    </SegmentedControl>
+  )
+}
 
 export function ChartPanel() {
   const market = useUi((s) => s.market)
+  const interval = useUi((s) => s.interval)
   return (
     <section
-      aria-label="Chart"
-      className="relative min-h-0 flex-1 overflow-hidden rounded-[10px] border border-hair bg-panel"
+      aria-label="Price chart"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel"
     >
-      <canvas
-        ref={attachCanvas}
-        role="img"
-        aria-label={`Last price of ${market} over time`}
-        className="absolute inset-0 size-full"
-      />
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-hair p-1.5">
+        <IntervalControl />
+      </div>
+      <div className="relative min-h-0 flex-1">
+        <canvas
+          ref={attachBaseCanvas}
+          role="img"
+          aria-label={`Candlestick chart of ${market}, ${interval} Candles, with volume`}
+          className="absolute inset-0 size-full"
+        />
+        <canvas
+          ref={attachTopCanvas}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 size-full"
+        />
+      </div>
     </section>
   )
 }

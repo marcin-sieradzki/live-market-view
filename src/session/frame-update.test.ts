@@ -24,7 +24,9 @@ describe('the Frame update', () => {
     const updater = createFrameUpdater()
     applyEvent(state, trade('BTC-USD', 100, 1))
     applyEvent(state, trade('BTC-USD', 101, 2))
-    expect(updater.take(state)).toEqual({
+    const update = updater.take(state)
+    expect(Object.keys(update?.markets ?? {})).toEqual(['BTC-USD'])
+    expect(update).toMatchObject({
       markets: {
         'BTC-USD': {
           lastPrice: 101,
@@ -81,5 +83,59 @@ describe('the Frame update', () => {
     expect(trades).toHaveLength(4096)
     expect(trades.at(-1)).toEqual({ price: 5999, size: 500, side: 'sell', time: 4999 })
     expect(updater.take(state)).toBeNull()
+  })
+})
+
+describe('the Frame update’s Candles', () => {
+  const T = Date.UTC(2026, 11, 3, 6, 48, 0)
+  const at = (price: number, time: number) => trade('BTC-USD', price, T + time)
+
+  it('sends the Candles appended since the last Frame plus the forming one, never the older ones', () => {
+    const state = createMarketState()
+    const updater = createFrameUpdater()
+    applyEvent(state, at(100, 100))
+    applyEvent(state, at(101, 1_100))
+    expect(updater.take(state)?.markets['BTC-USD']?.candles?.['1s']).toEqual([
+      { start: T, open: 100, high: 100, low: 100, close: 100, volume: 500 },
+      { start: T + 1000, open: 101, high: 101, low: 101, close: 101, volume: 500 },
+    ])
+    applyEvent(state, at(103, 1_900))
+    applyEvent(state, at(99, 2_200))
+    expect(updater.take(state)?.markets['BTC-USD']?.candles?.['1s']).toEqual([
+      { start: T + 1000, open: 101, high: 103, low: 101, close: 103, volume: 1000 },
+      { start: T + 2000, open: 99, high: 99, low: 99, close: 99, volume: 500 },
+    ])
+  })
+
+  it('sends only the Intervals whose Candles changed', () => {
+    const state = createMarketState()
+    const updater = createFrameUpdater()
+    applyEvent(state, at(100, 100))
+    updater.take(state)
+    applyEvent(state, {
+      kind: 'backfill',
+      receivedAt: 0,
+      market: 'BTC-USD',
+      candles: [{ start: T - 60_000, open: 90, high: 95, low: 85, close: 92, volume: 7 }],
+    })
+    const candles = updater.take(state)?.markets['BTC-USD']?.candles
+    expect(Object.keys(candles ?? {})).toEqual(['1m'])
+  })
+
+  it('resends a Candle a late Trade changed, from that Candle on', () => {
+    const state = createMarketState()
+    const updater = createFrameUpdater()
+    applyEvent(state, at(100, 100))
+    applyEvent(state, at(101, 1_100))
+    applyEvent(state, at(102, 2_100))
+    updater.take(state)
+    applyEvent(state, at(90, 900)) // late, into the first Candle
+    expect(
+      updater.take(state)?.markets['BTC-USD']?.candles?.['1s']?.map((c) => [c.start, c.low]),
+    ).toEqual([
+      [T, 90],
+      [T + 1000, 101],
+      [T + 2000, 102],
+    ])
   })
 })

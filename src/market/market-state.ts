@@ -1,17 +1,36 @@
 import {
   MARKETS,
+  type Candle,
   type ConnectionState,
   type Increments,
   type MarketEvent,
   type MarketId,
 } from '../feed/events.ts'
+import {
+  addBackfill,
+  addTrade,
+  candlesFrom,
+  createCandleSeries,
+  type CandleSeries,
+} from './candle-series.ts'
 import { createTradeRing, pushTrade, type TradeRing } from './trade-ring.ts'
 
-export type { ConnectionState, Increments, MarketEvent, MarketId }
+export type { Candle, ConnectionState, Increments, MarketEvent, MarketId }
 export { MARKETS }
 export type { Trade } from './trade-ring.ts'
+export type { CandleSeries } from './candle-series.ts'
 
 const TRADES_KEPT = 4096
+const CANDLES_KEPT = 4096
+
+export const INTERVALS = ['1s', '5s', '30s', '1m'] as const
+export type Interval = (typeof INTERVALS)[number]
+export const INTERVAL_MS: Record<Interval, number> = {
+  '1s': 1000,
+  '5s': 5000,
+  '30s': 30_000,
+  '1m': 60_000,
+}
 
 export interface MarketData {
   increments: Increments | null
@@ -19,6 +38,8 @@ export interface MarketData {
   lastPrice: number | null
   lastTradeTime: number
   trades: TradeRing
+  /** Built from Trades at every Interval at once (ADR 0006); 1m also holds the backfill. */
+  candles: Record<Interval, CandleSeries>
 }
 
 export interface MarketState {
@@ -32,6 +53,12 @@ function createMarket(): MarketData {
     lastPrice: null,
     lastTradeTime: -Infinity,
     trades: createTradeRing(TRADES_KEPT),
+    candles: {
+      '1s': createCandleSeries(INTERVAL_MS['1s'], CANDLES_KEPT),
+      '5s': createCandleSeries(INTERVAL_MS['5s'], CANDLES_KEPT),
+      '30s': createCandleSeries(INTERVAL_MS['30s'], CANDLES_KEPT),
+      '1m': createCandleSeries(INTERVAL_MS['1m'], CANDLES_KEPT),
+    },
   }
 }
 
@@ -49,12 +76,16 @@ export function applyEvent(state: MarketState, event: MarketEvent): void {
       const market = state.markets[event.market]
       const { price, size, side, time } = event
       pushTrade(market.trades, { price, size, side, time })
+      for (const interval of INTERVALS) addTrade(market.candles[interval], price, size, time)
       if (time >= market.lastTradeTime) {
         market.lastPrice = price
         market.lastTradeTime = time
       }
       break
     }
+    case 'backfill':
+      addBackfill(state.markets[event.market].candles['1m'], event.candles)
+      break
     case 'increments':
       state.markets[event.market].increments = event.increments
       break
@@ -64,4 +95,9 @@ export function applyEvent(state: MarketState, event: MarketEvent): void {
     case 'heartbeat':
       break
   }
+}
+
+/** One Market's Candles at one Interval, oldest first. */
+export function candlesOf(state: MarketState, market: MarketId, interval: Interval): Candle[] {
+  return candlesFrom(state.markets[market].candles[interval], -Infinity)
 }

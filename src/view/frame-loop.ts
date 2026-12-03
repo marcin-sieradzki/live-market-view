@@ -8,51 +8,23 @@ import {
   type MarketId,
   type ToWorker,
 } from '../session/protocol.ts'
+import { createChart } from './chart.ts'
 import { formatUnits } from './format.ts'
-import { paintPriceLine, readPalette, type Palette } from './price-line.ts'
-import { createPriceSeries, pushPoint, type PriceSeries } from './price-series.ts'
+import { readPalette, type Palette } from './palette.ts'
 import { useUi } from './ui-store.ts'
 
 interface Painted {
-  series: PriceSeries
   increments: Increments | null
   lastPrice: number | null
 }
 
-// The DOM the loop writes into, attached by the React shell through ref callbacks.
-let canvas: HTMLCanvasElement | null = null
-let ctx: CanvasRenderingContext2D | null = null
-let size = { width: 0, height: 0, dpr: 1 }
+// The DOM the loop writes into, attached by the React shell through ref callbacks. The chart's
+// canvases are attached in chart.ts.
 let domChanged = true
 let connectionLabel: HTMLElement | null = null
 let priceLabel: HTMLElement | null = null
 let shownConnection = ''
 let shownPrice = ''
-
-// Observing the device-pixel box makes a zoom (a DPR change) resize the canvas too.
-const resize = new ResizeObserver(([entry]) => {
-  if (!entry || !canvas) return
-  const dpr = window.devicePixelRatio || 1
-  const { width, height } = entry.contentRect
-  canvas.width = Math.round(width * dpr)
-  canvas.height = Math.round(height * dpr)
-  size = { width, height, dpr }
-  domChanged = true
-})
-
-export function attachCanvas(element: HTMLCanvasElement | null): void {
-  if (canvas) resize.unobserve(canvas)
-  canvas = element
-  ctx = element?.getContext('2d') ?? null
-  domChanged = true
-  if (!element) return
-  try {
-    resize.observe(element, { box: 'device-pixel-content-box' })
-  } catch {
-    // Safari has no device-pixel-content-box.
-    resize.observe(element)
-  }
-}
 
 export function attachConnectionLabel(element: HTMLElement | null): void {
   connectionLabel = element
@@ -75,8 +47,9 @@ export function startFrameLoop(feed: FeedChoice) {
   const worker = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' })
   const markets = {} as Record<MarketId, Painted>
   for (const market of MARKETS) {
-    markets[market] = { series: createPriceSeries(), increments: null, lastPrice: null }
+    markets[market] = { increments: null, lastPrice: null }
   }
+  const chart = createChart()
   let connection: ConnectionState = 'offline'
   let pulling = false
   let dirty = true
@@ -93,7 +66,7 @@ export function startFrameLoop(feed: FeedChoice) {
       const painted = markets[market]
       if (change.increments) painted.increments = change.increments
       if (change.lastPrice !== undefined) painted.lastPrice = change.lastPrice
-      for (const trade of change.trades) pushPoint(painted.series, trade.time, trade.price)
+      chart.apply(market, change)
     }
     dirty = true
   }
@@ -106,7 +79,7 @@ export function startFrameLoop(feed: FeedChoice) {
 
   const frame = () => {
     raf = requestAnimationFrame(frame)
-    const { market, theme } = useUi.getState()
+    const { market, interval, theme } = useUi.getState()
     if (theme !== paintedTheme) {
       palette = readPalette(document.documentElement)
       paintedTheme = theme
@@ -116,12 +89,13 @@ export function startFrameLoop(feed: FeedChoice) {
       paintedMarket = market
       dirty = true
     }
+    const painted = markets[market]
+    // The chart decides itself whether its base canvas needs a redraw (ADR 0012).
+    if (palette) {
+      const increment = painted.increments?.price ?? null
+      chart.paint(market, interval, increment, palette, connection === 'live', performance.now())
+    }
     if (dirty || domChanged) {
-      const painted = markets[market]
-      if (ctx && palette) {
-        const increment = painted.increments?.price ?? null
-        paintPriceLine(ctx, size.width, size.height, size.dpr, painted.series, increment, palette)
-      }
       const price =
         painted.lastPrice !== null && painted.increments
           ? formatUnits(painted.lastPrice, painted.increments.price)

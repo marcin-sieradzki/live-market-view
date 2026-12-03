@@ -1,7 +1,14 @@
 import type { FrameUpdate } from './frame-update.ts'
 
-export { MARKETS } from '../market/market-state.ts'
-export type { ConnectionState, Increments, MarketId, Trade } from '../market/market-state.ts'
+export { INTERVAL_MS, INTERVALS, MARKETS } from '../market/market-state.ts'
+export type {
+  Candle,
+  ConnectionState,
+  Increments,
+  Interval,
+  MarketId,
+  Trade,
+} from '../market/market-state.ts'
 export type { FrameUpdate, MarketChange } from './frame-update.ts'
 
 /** `fixture` plays a recorded file instead of the socket (`?feed=fixture`). */

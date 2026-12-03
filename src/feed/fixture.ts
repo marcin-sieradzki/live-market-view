@@ -50,3 +50,27 @@ export function connectFixture(text: string, schedule: Schedule): Connect {
     return { send: () => {}, close }
   }
 }
+
+const CANDLES_PATH = /\/products\/([A-Z]+-[A-Z]+)\/candles$/
+const PAGE_ROWS = 300
+
+/**
+ * A stand-in for the Exchange REST API's candles endpoint, answering from a saved file:
+ * `{ "<market>": [[time, low, high, open, close, volume], ...newest first] }`.
+ */
+export function fixtureExchange(text: string): typeof fetch {
+  const byMarket = JSON.parse(text) as Record<string, number[][]>
+  return async (input) => {
+    const url = new URL(String(input))
+    const rows = byMarket[CANDLES_PATH.exec(url.pathname)?.[1] ?? '']
+    if (!rows) return new Response('{"message":"NotFound"}', { status: 404 })
+    const seconds = (name: string, fallback: number) => {
+      const value = url.searchParams.get(name)
+      return value === null ? fallback : Date.parse(value) / 1000
+    }
+    const start = seconds('start', -Infinity)
+    const end = seconds('end', Infinity)
+    const page = rows.filter(([time]) => time! >= start && time! <= end).slice(0, PAGE_ROWS)
+    return new Response(JSON.stringify(page))
+  }
+}
