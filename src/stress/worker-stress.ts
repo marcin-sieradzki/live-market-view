@@ -41,7 +41,8 @@ export function startStress({ session, post, recording }: StressWorkerOptions) {
     const recorded = load.increments[market]
     if (recorded) increments[market] = recorded
   }
-  for (const event of load.backfill) session.receive(event)
+  // Backfill came by REST before the Recording; it is received now, so the window starts now.
+  for (const event of load.backfill) session.receive({ ...event, receivedAt: Date.now() })
   const stress = connectStress(
     { messages: load.messages, period: load.period, increments },
     { schedule: realSchedule, now: Date.now, load: STRESS_AFTER.load },

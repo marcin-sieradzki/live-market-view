@@ -20,7 +20,8 @@
     "budget": "node scripts/bundle-budget.mjs",
     "fixture": "node scripts/make-fixture.mjs",
     "fixture:candles": "node scripts/make-candle-fixture.mjs",
-    "perf:phone": "node scripts/phone-frames.mjs"
+    "perf:phone": "node scripts/phone-frames.mjs",
+    "perf:stress": "node scripts/stress-frames.mjs"
   },
   "dependencies": {
     "@fontsource/familjen-grotesk": "^5.3.0",
