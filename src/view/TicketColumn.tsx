@@ -528,7 +528,7 @@ function Ticket() {
               <EstimateRow label="Liquidation price" field="liquidation" warn />
             </dl>
           ) : (
-            <dl aria-label="Estimate at the limit price" className="m-0 flex flex-col gap-1">
+            <dl aria-label="Estimate for this limit Order" className="m-0 flex flex-col gap-1">
               <EstimateRow label="Average fill price" field="price" />
               <EstimateRow label="Crossing the Book now" field="crossing" />
               <EstimateRow label="Fee" field="fee" />
