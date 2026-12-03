@@ -26,10 +26,16 @@ export function BookPanel() {
   return (
     <section
       aria-label="Order book"
-      className="flex min-h-0 shrink-0 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel md:w-[330px]"
+      data-book-panel=""
+      data-stale="false"
+      className="group flex min-h-0 shrink-0 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel md:w-[330px]"
     >
-      <h2 className="book-heading m-0 flex h-9 shrink-0 items-center justify-center text-[14px] font-medium text-fg">
+      <h2 className="book-heading m-0 flex h-9 shrink-0 items-center justify-center gap-2 text-[14px] font-medium text-fg">
         Order book
+        {/* Shown by the frame loop's `data-stale` (ADR 0007); in the heading, so it is read. */}
+        <span className="font-number hidden rounded-[5px] border border-down px-1.5 text-[10.5px] tracking-[0.07em] text-down uppercase group-data-[stale=true]:inline">
+          Stale
+        </span>
       </h2>
       <div className="min-h-0 flex-1 overflow-auto">
         <table

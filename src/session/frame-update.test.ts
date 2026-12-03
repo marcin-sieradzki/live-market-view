@@ -152,3 +152,25 @@ function book(
   seq += 1
   return { kind: 'book', seq, receivedAt: seq, market, snapshot, bids, asks }
 }
+
+describe('the Frame update, when the Books go Stale (ADR 0007)', () => {
+  it('sends each Market\u2019s Stale flag when it changes, and the Gaps since the last Frame', () => {
+    const state = createMarketState()
+    const updater = createFrameUpdater()
+    applyEvent(state, { kind: 'stale', receivedAt: 0, reason: 'gap' })
+    expect(updater.take(state)).toEqual({
+      gaps: 1,
+      markets: {
+        'BTC-USD': { stale: true, trades: [] },
+        'ETH-USD': { stale: true, trades: [] },
+      },
+    })
+    applyEvent(state, { kind: 'stale', receivedAt: 0, reason: 'silence' })
+    expect(updater.take(state)).toBeNull()
+    applyEvent(state, book('ETH-USD', true, [10, 1], [11, 1]))
+    const update = updater.take(state)
+    expect(update?.gaps).toBeUndefined()
+    expect(update?.markets['ETH-USD']?.stale).toBe(false)
+    expect(update?.markets['BTC-USD']).toBeUndefined()
+  })
+})

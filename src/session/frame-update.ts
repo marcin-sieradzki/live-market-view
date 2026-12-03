@@ -29,6 +29,8 @@ export interface MarketChange {
   increments?: Increments
   lastPrice?: number
   book?: BookChange
+  /** The Book's Stale flag, when it changed (ADR 0007). */
+  stale?: boolean
   /** Trades since the last Frame update, oldest first. */
   trades: Trade[]
 }
@@ -44,6 +46,8 @@ export interface FrameStats {
 /** What changed since the last Frame update; the worker sends this and nothing else (ADR 0010). */
 export interface FrameUpdate {
   connection?: ConnectionState
+  /** Gaps in the Feed since the last Frame update, when there were any. */
+  gaps?: number
   markets: Partial<Record<MarketId, MarketChange>>
   /** Absent when nothing was received since the last Frame update. */
   stats?: FrameStats
@@ -52,6 +56,7 @@ export interface FrameUpdate {
 interface Sent {
   increments: Increments | null
   lastPrice: number | null
+  stale: boolean
   tradesSeen: number
   /** Flat `[price, size, …]` of the rows last sent, per side. */
   bids: number[]
@@ -79,11 +84,13 @@ function changedRows(side: BookSide, shown: number[]): BookRow[] {
 
 export function createFrameUpdater() {
   let connection: ConnectionState = 'offline'
+  let gaps = 0
   const sent = {} as Record<MarketId, Sent>
   for (const market of MARKETS) {
     sent[market] = {
       increments: null,
       lastPrice: null,
+      stale: false,
       tradesSeen: 0,
       bids: emptyRows(),
       asks: emptyRows(),
@@ -104,6 +111,11 @@ export function createFrameUpdater() {
         update.connection = connection
         changed = true
       }
+      if (state.gaps !== gaps) {
+        update.gaps = state.gaps - gaps
+        gaps = state.gaps
+        changed = true
+      }
       for (const market of MARKETS) {
         const data = state.markets[market]
         const last = sent[market]
@@ -117,6 +129,10 @@ export function createFrameUpdater() {
           change.lastPrice = data.lastPrice
           marketChanged = true
         }
+        if (data.book.stale !== last.stale) {
+          change.stale = data.book.stale
+          marketChanged = true
+        }
         const bids = changedRows(data.book.bids, last.bids)
         const asks = changedRows(data.book.asks, last.asks)
         if (bids.length > 0 || asks.length > 0) {
@@ -126,6 +142,7 @@ export function createFrameUpdater() {
         if (!marketChanged) continue
         last.increments = data.increments
         last.lastPrice = data.lastPrice
+        last.stale = data.book.stale
         last.tradesSeen = data.trades.total
         update.markets[market] = change
         changed = true

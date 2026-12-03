@@ -43,6 +43,11 @@ for (const market of MARKETS) {
 }
 
 let cells: { bids: RowCells[]; asks: RowCells[] } | null = null
+/** The Book panel, whose `data-stale` greys the table and shows the Stale badge (ADR 0007). */
+let panel: HTMLElement | null = null
+let shownStale: boolean | null = null
+/** Markets whose rows a restarted worker will send again from empty. */
+const resetPending = new Set<MarketId>()
 let lastLabel: HTMLElement | null = null
 let spreadLabel: HTMLElement | null = null
 /** Which Market and increments the table shows; a change rewrites every cell. */
@@ -79,6 +84,8 @@ export function attachBookTable(table: HTMLTableElement | null): void {
   cells = table ? { bids: collect(table, 'bids'), asks: collect(table, 'asks') } : null
   lastLabel = table?.querySelector<HTMLElement>('[data-book="last"]') ?? null
   spreadLabel = table?.querySelector<HTMLElement>('[data-book="spread"]') ?? null
+  panel = table?.closest<HTMLElement>('[data-book-panel]') ?? null
+  shownStale = null
   shownKey = ''
   shownLast = ''
   shownSpread = ''
@@ -87,6 +94,10 @@ export function attachBookTable(table: HTMLTableElement | null): void {
 /** Keeps the rows a Frame update sent; painting happens in `paintBook`. */
 export function applyBookChange(market: MarketId, change: BookChange): void {
   const { bids, asks } = rows[market]
+  if (resetPending.delete(market)) {
+    bids.fill(0)
+    asks.fill(0)
+  }
   for (const r of change.bids) {
     bids[r.row * 2] = r.price
     bids[r.row * 2 + 1] = r.size
@@ -136,6 +147,14 @@ function paintSide(side: Float64Array, sideCells: RowCells[], most: number, inc:
 }
 
 /**
+ * A restarted worker sends each Book's rows as if the table were empty. The old rows stay on
+ * screen, Stale, until the new worker's first rows for that Market replace them all.
+ */
+export function resetBookRows(): void {
+  for (const market of MARKETS) resetPending.add(market)
+}
+
+/**
  * Writes one Market's Book into the table, touching only the cells whose value changed
  * (ADR 0002): text, and the `--depth` variable that sizes each row's depth bar. Totals and bars
  * are worked out here from the 16 rows a side, which is all the view keeps (ADR 0010).
@@ -144,7 +163,12 @@ export function paintBook(
   market: MarketId,
   increments: Increments | null,
   lastPrice: number | null,
+  stale: boolean,
 ): void {
+  if (panel && stale !== shownStale) {
+    panel.dataset.stale = String(stale)
+    shownStale = stale
+  }
   if (!cells || !increments) return
   const key = `${market} ${increments.price} ${increments.size}`
   if (key !== shownKey) {

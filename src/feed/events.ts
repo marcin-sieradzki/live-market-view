@@ -11,7 +11,14 @@ export interface Increments {
   size: string
 }
 
-export type ConnectionState = 'live' | 'reconnecting' | 'stale' | 'offline'
+/** `connecting` is the first connect only; see the Feed adapter for when each applies. */
+export type ConnectionState = 'connecting' | 'live' | 'reconnecting' | 'stale' | 'offline'
+
+/**
+ * Why every Book went Stale (ADR 0007): a Gap in the sequence numbers, 5 s of silence, the socket
+ * closing, or the worker restarting with no Book yet rebuilt.
+ */
+export type StaleReason = 'gap' | 'silence' | 'closed' | 'restart'
 
 /** `seq` is the Feed's sequence number, carried so a skipped one can be found (ADR 0007). */
 export type MarketEvent =
@@ -44,3 +51,5 @@ export type MarketEvent =
   | { kind: 'heartbeat'; seq: number; receivedAt: number; counter: number }
   | { kind: 'increments'; receivedAt: number; market: MarketId; increments: Increments }
   | { kind: 'connection'; receivedAt: number; state: ConnectionState }
+  /** Every Book is Stale until its next snapshot; logged so Replay shows Gaps too (ADR 0007). */
+  | { kind: 'stale'; receivedAt: number; reason: StaleReason }

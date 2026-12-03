@@ -52,7 +52,7 @@ export function TopBar() {
         <span
           ref={attachConnectionLabel}
           data-state="offline"
-          className="font-number text-[13px] text-fg data-[state=live]:text-up data-[state=offline]:text-down data-[state=stale]:text-down"
+          className="font-number text-[13px] text-fg data-[state=connecting]:text-mut data-[state=live]:text-up data-[state=offline]:text-down data-[state=stale]:text-down"
         >
           offline
         </span>
