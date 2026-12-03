@@ -1,0 +1,7 @@
+# Paper trading runs in the worker, as perpetual-futures-style Positions filled against the live Book
+
+The Paper account trades like a perpetual-futures venue (Kraken Pro, Hyperliquid): long or short any size, leverage 1x–10x, margin set aside per Position, a liquidation price, 0.05% fees when taking from the Book and 0.02% when resting, no funding (Marcin, 2026-12-03). Spot with borrowing was the alternative; shorts and leverage are awkward to explain there, and the people this is for read futures screens.
+
+Fills are as honest as the data allows: a market Order walks the live Book Level by Level, so size costs slippage; a limit Order fills only when a real Trade prints through its price, since a resting order would wait in the queue at that price; our Orders never change the real Book. While a Market is Stale, new market Orders are refused and Fills, Take-profits, Stop-losses and Liquidations pause until the Book is rebuilt (ADR 0007).
+
+The Paper account is a pure module in the worker beside market state (ADR 0009's market layer), applied to every market event, so a Stop-loss or Liquidation is checked on every price, not once per Frame; the view gets the account in the Frame update and sends Orders as commands (ADR 0010). It trades on the live Feed only: in Replay and Stress mode the controls are off, and live Positions keep being checked in the background. The account is kept in the browser across reloads, with a Reset to $10,000.

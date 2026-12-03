@@ -77,3 +77,32 @@ One run of the animation-frame loop that paints the view.
 
 **Stress mode**:
 Replaying a Recording at a multiple (x1, x10, x50) of its message rate, to measure under a fixed load.
+
+### Paper trading
+
+**Paper account**:
+A pretend trading account that starts with $10,000 of fake USD and trades against the live Market.
+_Avoid_: demo account, wallet, portfolio
+
+**Order**:
+An instruction to buy or sell placed on the Paper account: a market Order fills at once against the Book, a limit Order waits for its price.
+_Avoid_: trade (a Trade is the exchange's print), bet
+
+**Fill**:
+An Order (or part of one) executing at a price, against the Book or against a Trade that prints through a limit price.
+_Avoid_: execution, match
+
+**Position**:
+What the Paper account holds in one Market: long (gains when the price rises) or short (gains when it falls), with a size, an entry price, leverage and a liquidation price.
+_Avoid_: bet, holding
+
+**Take-profit** / **Stop-loss**:
+Prices set on a Position that close it when the Market reaches them, to lock in a gain or cap a loss.
+_Avoid_: TP/SL in prose, target
+
+**Liquidation**:
+Closing a Position by force when its loss has used up the margin set aside for it.
+
+**P&L**:
+Profit and loss in USD: unrealised while a Position is open, realised once it closes, after fees.
+_Avoid_: PnL, return (return is P&L as a share of the starting balance)
