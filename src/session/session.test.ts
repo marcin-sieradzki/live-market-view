@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { MarketEvent } from '../market/market-state.ts'
 import { decodeRecording } from './recording-file.ts'
 import { createSession } from './session.ts'
+import { createPaperDesk } from './trading.ts'
 
 const heartbeat: MarketEvent = { kind: 'heartbeat', seq: 1, receivedAt: 0, counter: 1 }
 
@@ -213,5 +214,63 @@ describe('a Recording file in the Session', () => {
     expect(update?.clock).toMatchObject({ source: 'live', end: now, playhead: now })
     expect(update?.clock?.file).toBeUndefined()
     expect(update?.markets['BTC-USD']?.lastPrice).toBe(4242)
+  })
+})
+
+describe('Take-profit and Stop-loss through the Session (ADR 0017)', () => {
+  const BTC = 100_000_000
+  const book = (seq: number, bid: number, ask: number): MarketEvent => ({
+    kind: 'book',
+    seq,
+    receivedAt: 0,
+    market: 'BTC-USD',
+    snapshot: true,
+    bids: [bid, 10 * BTC],
+    asks: [ask, 10 * BTC],
+  })
+  const trade = (n: number, price: number) => tradeAt(T0 + n, price)
+
+  function trading() {
+    const session = createSession()
+    session.receive({
+      kind: 'increments',
+      receivedAt: 0,
+      market: 'BTC-USD',
+      increments: { price: '0.01', size: '0.00000001' },
+    })
+    session.receive(book(1, 9999, 10000))
+    session.attachPaper(createPaperDesk())
+    return session
+  }
+
+  it('closes the live Position when a live Trade reaches its Stop-loss', () => {
+    const session = trading()
+    session.trade({
+      do: 'order',
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: 100_000_000 },
+      stopLoss: 9500,
+    })
+    expect(session.takeFrameUpdate()?.account?.positions).toHaveLength(1)
+    session.receive(book(2, 9400, 9401))
+    session.receive(trade(1, 9600))
+    expect(session.takeFrameUpdate()?.account?.positions).toHaveLength(1)
+    session.receive(trade(2, 9500))
+    expect(session.takeFrameUpdate()?.account?.positions).toEqual([])
+  })
+
+  it('sets and clears them by command', () => {
+    const session = trading()
+    session.trade({ do: 'order', market: 'BTC-USD', side: 'buy', size: { usd: 100_000_000 } })
+    expect(
+      session.trade({ do: 'exits', market: 'BTC-USD', takeProfit: 10500, stopLoss: null }),
+    ).toEqual({ set: true })
+    expect(session.takeFrameUpdate()?.account?.positions[0]).toMatchObject({
+      takeProfit: 10500,
+      stopLoss: null,
+    })
+    session.trade({ do: 'exits', market: 'BTC-USD', takeProfit: null, stopLoss: null })
+    expect(session.takeFrameUpdate()?.account?.positions[0]).toMatchObject({ takeProfit: null })
   })
 })

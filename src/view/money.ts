@@ -20,3 +20,20 @@ export function parseMoney(text: string): number | null {
   const [whole = '0', fraction = ''] = plain.split('.')
   return Number(whole + fraction.padEnd(6, '0'))
 }
+
+/**
+ * A typed price ("105,000.50") as a whole number of the Market's price increment (ADR 0011), or
+ * null when it is not a positive price on a tick. Never through a float.
+ */
+export function parsePrice(text: string, increment: string): number | null {
+  const plain = text.trim().replace(/[$,\s]/g, '')
+  if (!/^\d{1,12}(\.\d*)?$/.test(plain)) return null
+  const [whole = '0', fraction = ''] = plain.split('.')
+  const [stepWhole = '0', stepFraction = ''] = increment.split('.')
+  const places = stepFraction.length
+  if (fraction.replace(/0+$/, '').length > places) return null
+  const scaled = Number(whole + fraction.padEnd(places, '0').slice(0, places))
+  const step = Number(stepWhole + stepFraction)
+  if (scaled === 0 || scaled % step !== 0) return null
+  return scaled / step
+}

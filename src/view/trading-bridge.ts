@@ -2,14 +2,14 @@ import type {
   AccountValue,
   Increments,
   MarketId,
-  OrderResult,
+  PaperResult,
   ToWorker,
 } from '../session/protocol.ts'
 
 /** What the trading chunk does when the frame loop calls on it. */
 export interface TradingView {
   paint(): void
-  reply(id: number, result: OrderResult): void
+  reply(id: number, result: PaperResult): void
   /** The worker was restarted: Orders it was asked for will get no answer. */
   restarted(): void
 }

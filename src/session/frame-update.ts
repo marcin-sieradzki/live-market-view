@@ -192,7 +192,9 @@ function sameAccount(a: AccountValue, b: AccountValue | null): boolean {
       p.entry === q.entry &&
       p.mid === q.mid &&
       p.margin === q.margin &&
-      p.unrealised === q.unrealised
+      p.unrealised === q.unrealised &&
+      p.takeProfit === q.takeProfit &&
+      p.stopLoss === q.stopLoss
     )
   })
 }

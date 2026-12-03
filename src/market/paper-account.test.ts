@@ -6,9 +6,11 @@ import {
   type MarketState,
 } from './market-state.ts'
 import {
+  checkExits,
   closePosition,
   createPaperAccount,
   placeMarketOrder,
+  setExits,
   valueAccount,
   STARTING_BALANCE,
 } from './paper-account.ts'
@@ -89,6 +91,8 @@ describe('the Paper account', () => {
         mid: 10000,
         margin: usd(50),
         unrealised: usd(-0.0025),
+        takeProfit: null,
+        stopLoss: null,
       },
     ])
     expect(value.unrealised).toBe(usd(-0.0025))
@@ -294,5 +298,188 @@ describe('the Paper account', () => {
     const value = valueAccount(account, state)
     expect(Number.isSafeInteger(value.balance)).toBe(true)
     expect(value.balance).toBeLessThan(usd(10_000))
+  })
+})
+
+describe('Take-profit and Stop-loss on the Paper account', () => {
+  const trade = (price: number) => ({ market: 'BTC-USD', price }) as const
+  const buyWithExits = (exits: { takeProfit?: number; stopLoss?: number }) => {
+    const account = createPaperAccount()
+    const result = placeMarketOrder(account, tight(), {
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: usd(100) },
+      ...exits,
+    })
+    return { account, result }
+  }
+
+  it('sets them from the Order and shows them on the Position', () => {
+    const { account, result } = buyWithExits({ takeProfit: 10500, stopLoss: 9500 })
+    expect(result.filled).toBe(true)
+    expect(valueAccount(account, tight()).positions[0]).toMatchObject({
+      takeProfit: 10500,
+      stopLoss: 9500,
+    })
+  })
+
+  it('refuses an Order whose Take-profit or Stop-loss is on the wrong side of the Mid price', () => {
+    expect(buyWithExits({ takeProfit: 9990 }).result).toEqual({
+      filled: false,
+      reason: "A long's Take-profit must be above the Mid price.",
+    })
+    expect(buyWithExits({ stopLoss: 10001 }).result).toEqual({
+      filled: false,
+      reason: "A long's Stop-loss must be below the Mid price.",
+    })
+    const account = createPaperAccount()
+    expect(
+      placeMarketOrder(account, tight(), {
+        market: 'BTC-USD',
+        side: 'sell',
+        size: { usd: usd(99.99) },
+        takeProfit: 10100,
+      }),
+    ).toEqual({ filled: false, reason: "A short's Take-profit must be below the Mid price." })
+    expect(valueAccount(account, tight()).balance).toBe(usd(10_000))
+  })
+
+  it('triggers the Take-profit on a Trade at its price and closes by walking the Book', () => {
+    const { account } = buyWithExits({ takeProfit: 10500, stopLoss: 9500 })
+    // The Mid moves past the Take-profit, but no Trade has printed there: nothing happens.
+    const up = bookOf([10600, 10 * BTC], [10601, 10 * BTC])
+    expect(checkExits(account, up, trade(10499))).toBeNull()
+    expect(valueAccount(account, up).positions).toHaveLength(1)
+    const exit = checkExits(account, up, trade(10500))
+    // Closed against the Book's bid of 106.00, not at the Take-profit's 105.00.
+    expect(exit).toMatchObject({
+      reason: 'take-profit',
+      result: { filled: true, side: 'sell', size: BTC, price: 10600, notional: usd(106) },
+    })
+    expect(valueAccount(account, up).positions).toEqual([])
+    // +$6, less $0.05 to open and $0.053 to close.
+    expect(valueAccount(account, up).balance).toBe(usd(10_000 + 6 - 0.05 - 0.053))
+  })
+
+  it('triggers the Stop-loss on a Trade, not on the Mid price', () => {
+    const { account } = buyWithExits({ takeProfit: 10500, stopLoss: 9500 })
+    const down = bookOf([9400, 10 * BTC], [9401, 10 * BTC])
+    expect(checkExits(account, down, trade(9501))).toBeNull()
+    expect(checkExits(account, down, trade(9450))).toMatchObject({
+      reason: 'stop-loss',
+      result: { filled: true, side: 'sell', price: 9400 },
+    })
+    expect(valueAccount(account, down).positions).toEqual([])
+  })
+
+  it("triggers a short's exits on the other side", () => {
+    const account = createPaperAccount()
+    placeMarketOrder(account, tight(), {
+      market: 'BTC-USD',
+      side: 'sell',
+      size: { usd: usd(99.99) },
+      takeProfit: 9000,
+      stopLoss: 10500,
+    })
+    const book = bookOf([10600, 10 * BTC], [10601, 10 * BTC])
+    expect(checkExits(account, book, trade(10499))).toBeNull()
+    expect(checkExits(account, book, trade(10500))).toMatchObject({
+      reason: 'stop-loss',
+      result: { side: 'buy', price: 10601 },
+    })
+    const again = createPaperAccount()
+    placeMarketOrder(again, tight(), {
+      market: 'BTC-USD',
+      side: 'sell',
+      size: { usd: usd(99.99) },
+      takeProfit: 9000,
+    })
+    expect(checkExits(again, book, trade(9000))).toMatchObject({ reason: 'take-profit' })
+  })
+
+  it('stays armed while the Book cannot take the close, and closes on a later Trade', () => {
+    const { account } = buyWithExits({ stopLoss: 9500 })
+    const stale = bookOf([9400, 10 * BTC], [9401, 10 * BTC])
+    applyEvent(stale, { kind: 'stale', receivedAt: 1, reason: 'gap' })
+    expect(checkExits(account, stale, trade(9400))).toBeNull()
+    expect(valueAccount(account, stale).positions).toHaveLength(1)
+    expect(checkExits(account, bookOf([9300, BTC], [9301, BTC]), trade(9300))).toMatchObject({
+      reason: 'stop-loss',
+    })
+  })
+
+  it('edits and clears them on an open Position', () => {
+    const { account } = buyWithExits({})
+    const state = tight()
+    expect(valueAccount(account, state).positions[0]).toMatchObject({
+      takeProfit: null,
+      stopLoss: null,
+    })
+    expect(
+      setExits(account, state, { market: 'BTC-USD', takeProfit: 11000, stopLoss: null }),
+    ).toEqual({ set: true })
+    expect(checkExits(account, state, trade(9000))).toBeNull()
+    expect(
+      setExits(account, state, { market: 'BTC-USD', takeProfit: 11000, stopLoss: 9900 }),
+    ).toEqual({ set: true })
+    expect(valueAccount(account, state).positions[0]).toMatchObject({
+      takeProfit: 11000,
+      stopLoss: 9900,
+    })
+    expect(
+      setExits(account, state, { market: 'BTC-USD', takeProfit: 9000, stopLoss: 9900 }),
+    ).toEqual({ set: false, reason: "A long's Take-profit must be above the Mid price." })
+    expect(
+      setExits(account, state, { market: 'BTC-USD', takeProfit: null, stopLoss: null }),
+    ).toEqual({ set: true })
+    expect(checkExits(account, state, trade(1))).toBeNull()
+    expect(checkExits(account, state, trade(1_000_000))).toBeNull()
+    expect(setExits(account, state, { market: 'ETH-USD', takeProfit: 1, stopLoss: null })).toEqual({
+      set: false,
+      reason: 'There is no ETH-USD Position.',
+    })
+  })
+
+  it('keeps them when the Position grows or shrinks, and drops them when it flips', () => {
+    const deep = bookOf([9999, 10 * BTC], [10000, 10 * BTC])
+    const account = createPaperAccount()
+    const order = (side: 'buy' | 'sell', dollars: number) =>
+      placeMarketOrder(account, deep, { market: 'BTC-USD', side, size: { usd: usd(dollars) } })
+    placeMarketOrder(account, deep, {
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: usd(100) },
+      takeProfit: 10500,
+      stopLoss: 9500,
+    })
+    order('buy', 100)
+    order('sell', 49.995)
+    expect(valueAccount(account, deep).positions[0]).toMatchObject({
+      takeProfit: 10500,
+      stopLoss: 9500,
+    })
+    order('sell', 299.97)
+    expect(valueAccount(account, deep).positions[0]).toMatchObject({
+      side: 'short',
+      takeProfit: null,
+      stopLoss: null,
+    })
+  })
+
+  it('refuses exits on an Order that only reduces the Position', () => {
+    const deep = bookOf([9999, 10 * BTC], [10000, 10 * BTC])
+    const account = createPaperAccount()
+    placeMarketOrder(account, deep, { market: 'BTC-USD', side: 'buy', size: { usd: usd(100) } })
+    expect(
+      placeMarketOrder(account, deep, {
+        market: 'BTC-USD',
+        side: 'sell',
+        size: { usd: usd(49.995) },
+        takeProfit: 9000,
+      }),
+    ).toEqual({
+      filled: false,
+      reason: 'Take-profit and Stop-loss go with an Order that opens or adds to a Position.',
+    })
   })
 })
