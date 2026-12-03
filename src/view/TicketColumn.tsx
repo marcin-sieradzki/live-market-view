@@ -4,8 +4,21 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
 } from '@ui-sdk/react/segmented-control'
+import {
+  Slider,
+  SliderControl,
+  SliderIndicator,
+  SliderThumb,
+  SliderTrack,
+} from '@ui-sdk/react/slider'
 import { useId, useState, type FormEvent } from 'react'
-import { MIN_ORDER, type MarketId, type OrderResult, type OrderSide } from '../session/protocol.ts'
+import {
+  MAX_LEVERAGE,
+  MIN_ORDER,
+  type MarketId,
+  type OrderResult,
+  type OrderSide,
+} from '../session/protocol.ts'
 import { attachAccount, incrementsFor } from './account-panel.ts'
 import { cn } from './cn.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
@@ -17,6 +30,7 @@ import { useUi } from './ui-store.ts'
 const BASE: Record<MarketId, string> = { 'BTC-USD': 'BTC', 'ETH-USD': 'ETH' }
 const LABEL = 'font-number text-[10px] tracking-[0.12em] text-mut uppercase'
 const SIGNED = 'data-[sign=up]:text-up data-[sign=down]:text-down'
+const LEVERAGE_TICKS = ['1x', '2', '3', '4', '5', '6', '7', '8', '9', '10x']
 
 function isSide(value: string | null): value is OrderSide {
   return value === 'buy' || value === 'sell'
@@ -79,6 +93,7 @@ function Ticket() {
   const [size, setSize] = useState('')
   const [note, setNote] = useState<{ text: string; kind: 'done' | 'block' } | null>(null)
   const [placing, setPlacing] = useState(false)
+  const [leverage, setLeverage] = useState(1)
   const base = BASE[market]
   const sizeId = useId()
 
@@ -95,7 +110,7 @@ function Ticket() {
       return
     }
     setPlacing(true)
-    const result = await sendPaper({ do: 'order', market, side, size: { usd } })
+    const result = await sendPaper({ do: 'order', market, side, size: { usd }, leverage })
     setPlacing(false)
     setNote(describe(result))
   }
@@ -149,8 +164,41 @@ function Ticket() {
           </span>
         </div>
       </div>
+      <Slider
+        min={1}
+        max={MAX_LEVERAGE}
+        step={1}
+        value={leverage}
+        format={(value: number) => `${value}x`}
+        onValueChange={(value) => {
+          if (typeof value === 'number') setLeverage(value)
+        }}
+        className="min-w-0 gap-1"
+      >
+        <div className="flex items-baseline justify-between">
+          <span className={LABEL} aria-hidden="true">
+            Leverage
+          </span>
+          <span className="font-number text-[12px] font-semibold">{leverage}x</span>
+        </div>
+        <SliderControl className="h-5">
+          <SliderTrack className="h-1 bg-raise">
+            <SliderIndicator className="bg-acc" />
+            <SliderThumb aria-label="Leverage" className="size-4 border-acc bg-panel" />
+          </SliderTrack>
+        </SliderControl>
+        <div
+          aria-hidden="true"
+          className="font-number flex justify-between px-[5px] text-[10.5px] text-mut"
+        >
+          {LEVERAGE_TICKS.map((tick) => (
+            <span key={tick}>{tick}</span>
+          ))}
+        </div>
+      </Slider>
       <p className="m-0 text-[12px] leading-[1.35] text-mut">
-        Fills at once against the live Book, Level by Level, at 1x. Fee 0.05%.
+        Fills at once against the live Book, Level by Level. Margin is size ÷ leverage; the Position
+        is liquidated when its margin left falls below 0.5% of its size. Fee 0.05%.
       </p>
       <Button
         type="submit"

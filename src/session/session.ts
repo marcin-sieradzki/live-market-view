@@ -5,7 +5,7 @@ import {
   type MarketId,
   type MarketState,
 } from '../market/market-state.ts'
-import type { AccountValue, MarketOrder, OrderResult } from '../market/paper-account.ts'
+import type { AccountValue, Closed, MarketOrder, OrderResult } from '../market/paper-account.ts'
 import {
   createFrameUpdater,
   type FrameUpdate,
@@ -47,6 +47,8 @@ export type PaperCommand = ({ do: 'order' } & MarketOrder) | { do: 'close'; mark
 export interface PaperDesk {
   trade(command: PaperCommand, live: MarketState): OrderResult
   value(live: MarketState): AccountValue
+  /** A live market event, after market state took it: Liquidations happen here (ADR 0017). */
+  apply(event: MarketEvent, live: MarketState): Closed[]
 }
 
 export interface SessionOptions {
@@ -131,6 +133,7 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
       received.events += 1
       record(recording, event, live)
       applyEvent(live, event)
+      paper?.apply(event, live)
     },
     /** Called once per Feed message, before its events arrive through `receive`. */
     countMessage(): void {
