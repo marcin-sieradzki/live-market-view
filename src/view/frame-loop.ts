@@ -27,6 +27,7 @@ import { createFrameMetrics, recordFrame, watchLongFrames } from './metrics.ts'
 import { readPalette, type Palette } from './palette.ts'
 import { replayClock } from './replay-clock.ts'
 import { connectReplay, flushSeek } from './replay-commands.ts'
+import { connectRecordingFiles, saveRecording } from './recording-files.ts'
 import {
   paintStatusBar,
   readStatusPalette,
@@ -93,7 +94,12 @@ function typing(target: EventTarget | null): boolean {
  * straight into the DOM, and asks the worker for the next Frame update after each Frame (ADR 0010).
  * It never touches React state or class names (ADR 0015).
  */
-export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
+export function startFrameLoop(
+  feed: FeedChoice,
+  faults?: FixtureFaults,
+  /** A Recording file to replay from the start, for Stress mode (`?recording=`, ADR 0008). */
+  recordingUrl?: string,
+) {
   const markets = {} as Record<MarketId, Painted>
   const forget = () => {
     for (const market of MARKETS) {
@@ -188,9 +194,23 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
   }
 
   const receive = (message: MessageEvent<FromWorker>) => {
+    const data = message.data
+    if (data.type === 'recording') return saveRecording(data.bytes)
+    if (data.type === 'loaded') {
+      const { setReplay, setFileError } = useUi.getState()
+      if (data.error) {
+        setFileError(`${data.name} could not be loaded: ${data.error}`)
+        announce([`${data.name} could not be loaded.`])
+      } else {
+        setFileError(null)
+        setReplay({ replaying: true, playing: true })
+        announce([`Replaying ${data.name}.`])
+      }
+      return
+    }
     const t0 = performance.now()
     pulling = false
-    const update = message.data.update
+    const update = data.update
     if (update) {
       apply(update)
       if (update.stats) messages += update.stats.messages
@@ -211,6 +231,11 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
     worker.postMessage(start)
     pulling = false
     connectReplay((command) => worker.postMessage({ type: 'replay', command } satisfies ToWorker))
+    connectRecordingFiles((message, transfer = []) => worker.postMessage(message, transfer))
+    if (recordingUrl) {
+      const name = recordingUrl.split('/').pop() || recordingUrl
+      worker.postMessage({ type: 'load', name, url: recordingUrl } satisfies ToWorker)
+    }
   }
 
   // The main thread watches the worker and restarts it when it dies (ADR 0007). The Recording

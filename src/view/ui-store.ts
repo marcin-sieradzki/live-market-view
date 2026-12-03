@@ -14,6 +14,8 @@ interface UiState {
   replaying: boolean
   playing: boolean
   speed: ReplaySpeed
+  /** Why the last Recording file could not be loaded, until another one loads. */
+  fileError: string | null
   /** The chart is at Latest, following new Candles; set by the chart's view (chart.ts). */
   following: boolean
   setMarket(market: MarketId): void
@@ -21,6 +23,7 @@ interface UiState {
   setPanel(panel: Panel): void
   chooseTheme(theme: Theme): void
   setReplay(replay: Partial<Pick<UiState, 'replaying' | 'playing' | 'speed'>>): void
+  setFileError(error: string | null): void
 }
 
 const start = initialTheme()
@@ -35,6 +38,7 @@ export const useUi = create<UiState>()((set) => ({
   replaying: false,
   playing: true,
   speed: 5,
+  fileError: null,
   following: true,
   setMarket: (market) => set({ market }),
   setInterval: (interval) => set({ interval }),
@@ -45,6 +49,7 @@ export const useUi = create<UiState>()((set) => ({
     set({ theme, themeChosen: true })
   },
   setReplay: (replay) => set(replay),
+  setFileError: (fileError) => set({ fileError }),
 }))
 
 onSystemTheme((theme) => {

@@ -204,3 +204,12 @@ export function copyCandlesBefore(from: CandleSeries, to: CandleSeries, before: 
     putCandle(to, candle)
   }
 }
+
+/** Copies of the Candles that start before `before`, oldest first. */
+export function candlesBefore(series: CandleSeries, before: number): Building[] {
+  const out: Building[] = []
+  for (let i = 0; i < series.count && at(series, i).start < before; i += 1) {
+    out.push({ ...at(series, i) })
+  }
+  return out
+}

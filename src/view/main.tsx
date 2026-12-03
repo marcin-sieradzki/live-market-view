@@ -17,7 +17,21 @@ const seconds = (name: string) => {
   const value = Number(params.get(name) ?? NaN)
   return Number.isFinite(value) ? value : undefined
 }
-const loop = startFrameLoop(feed, { gapAt: seconds('gap'), silenceAt: seconds('silence') })
+/** A Recording file's URL from `?recording=`, only on this site. */
+function sameOrigin(value: string | null): string | undefined {
+  if (!value) return undefined
+  try {
+    const url = new URL(value, location.href)
+    return url.origin === location.origin ? url.href : undefined
+  } catch {
+    return undefined
+  }
+}
+const loop = startFrameLoop(
+  feed,
+  { gapAt: seconds('gap'), silenceAt: seconds('silence') },
+  sameOrigin(params.get('recording')),
+)
 
 // Hooks for Playwright to break a panel or the worker; only with the fixture Feed, or in dev.
 if (feed === 'fixture' || import.meta.env.DEV) {

@@ -24,6 +24,7 @@ export type {
   Wanted,
 } from './frame-update.ts'
 export { REPLAY_SPEEDS } from './session.ts'
+export { RECORDING_FILE_EXTENSION } from './recording-file.ts'
 export type { ReplayCommand, ReplaySpeed } from './session.ts'
 
 /** `fixture` plays a recorded file instead of the socket (`?feed=fixture`). */
@@ -52,6 +53,19 @@ export type ToWorker =
   | { type: 'crash'; how: WorkerCrash }
   /** A transport bar control (ADR 0005). */
   | { type: 'replay'; command: ReplayCommand }
+  /** Asks for the Recording as a file (ADR 0005); answered with `recording`. */
+  | { type: 'export' }
+  /**
+   * Replays a Recording file, given as its bytes or a URL to fetch (`?recording=/run.lmvr`, for
+   * Stress mode, ADR 0008); answered with `loaded`.
+   */
+  | { type: 'load'; name: string; bytes: ArrayBuffer }
+  | { type: 'load'; name: string; url: string }
 
-/** The answer to every pull: null when nothing changed since the last one (ADR 0010). */
-export type FromWorker = { type: 'update'; update: FrameUpdate | null }
+export type FromWorker =
+  /** The answer to every pull: null when nothing changed since the last one (ADR 0010). */
+  | { type: 'update'; update: FrameUpdate | null }
+  /** The exported Recording file's bytes. */
+  | { type: 'recording'; bytes: ArrayBuffer }
+  /** A Recording file was loaded and Replay shows it, or it could not be, and why. */
+  | { type: 'loaded'; name: string; error?: string }
