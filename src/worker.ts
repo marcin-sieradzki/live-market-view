@@ -19,8 +19,13 @@ const session = createSession()
 let feed: ToWorker & { type: 'start' } = { type: 'start', feed: 'live' }
 /** Stress mode's player, loaded only with `?stress=1` (ADR 0008). */
 let stress: import('./stress/stress-worker.ts').StressWorker | null = null
-/** Stress messages that came before the player was ready; the latest settings win. */
-const early: ToWorker[] = []
+type StressMessage = Extract<
+  ToWorker,
+  { type: 'stress' | 'wanted' | 'stress-connect' | 'stress-disconnect' | 'events' }
+>
+
+/** Stress messages that came before the player was ready, in Stress mode only; the latest settings win. */
+const early: StressMessage[] = []
 
 /** The Stress settings last received, for a player started again on a newly loaded file. */
 let stressSettings: StressSettings | null = null
@@ -51,7 +56,9 @@ async function startStressMode(file?: { name: string; bytes: ArrayBuffer }) {
   for (const message of early.splice(0)) onStressMessage(message)
 }
 
-function onStressMessage(data: ToWorker): void {
+function onStressMessage(data: StressMessage): void {
+  // Outside Stress mode there is no player and never will be: nothing to queue for.
+  if (feed.feed !== 'stress') return
   if (!stress) {
     early.push(data)
     return
