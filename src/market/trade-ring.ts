@@ -1,12 +1,10 @@
 export interface Trade {
   price: number
   size: number
+  /** The maker's side, as Coinbase sends it (docs/coinbase-feed.md). */
   side: 'buy' | 'sell'
   time: number
-  /**
-   * The price change from the Trade before, in arrival order; an unchanged price keeps the last
-   * direction. Drawn as the arrow, since whether Coinbase's `side` is the taker's is unchecked.
-   */
+  /** The taker's direction, drawn as the arrow: up when the taker bought (a `sell` maker). */
   direction: 'up' | 'down'
 }
 

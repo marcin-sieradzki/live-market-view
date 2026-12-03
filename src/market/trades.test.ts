@@ -3,7 +3,13 @@ import type { MarketEvent, MarketId } from '../feed/events.ts'
 import { applyEvent, createMarketState, latestTrades } from './market-state.ts'
 
 let id = 0
-function trade(price: number, size = 1, time = 0, market: MarketId = 'BTC-USD'): MarketEvent {
+function trade(
+  price: number,
+  size = 1,
+  time = 0,
+  market: MarketId = 'BTC-USD',
+  side: 'buy' | 'sell' = 'buy',
+): MarketEvent {
   id += 1
   return {
     kind: 'trade',
@@ -13,7 +19,7 @@ function trade(price: number, size = 1, time = 0, market: MarketId = 'BTC-USD'):
     tradeId: String(1000 + id),
     price,
     size,
-    side: 'buy',
+    side,
     time,
   }
 }
@@ -35,14 +41,16 @@ describe('the Trades of a Market', () => {
     expect(kept.at(-1)!.price).toBe(10_904)
   })
 
-  it('go up or down by the price change from the Trade before; an unchanged price keeps the last direction', () => {
+  it('go up when the taker bought and down when the taker sold, whatever the price did', () => {
+    // Coinbase's `side` is the maker's (docs/coinbase-feed.md): a SELL maker means the taker bought.
     const state = createMarketState()
-    for (const price of [100, 102, 102, 101, 101, 103]) applyEvent(state, trade(price))
-    expect(latestTrades(state, 'BTC-USD', 6).map((t) => t.direction)).toEqual([
+    applyEvent(state, trade(100, 1, 0, 'BTC-USD', 'sell'))
+    applyEvent(state, trade(99, 1, 0, 'BTC-USD', 'sell'))
+    applyEvent(state, trade(101, 1, 0, 'BTC-USD', 'buy'))
+    applyEvent(state, trade(101, 1, 0, 'BTC-USD', 'sell'))
+    expect(latestTrades(state, 'BTC-USD', 4).map((t) => t.direction)).toEqual([
       'up',
       'down',
-      'down',
-      'up',
       'up',
       'up',
     ])
