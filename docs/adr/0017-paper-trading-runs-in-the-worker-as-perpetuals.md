@@ -15,3 +15,7 @@ The Paper account is a pure module in the worker beside market state (ADR 0009's
 - Time the tab was closed is caught up from Exchange REST 1-minute Candles: a Take-profit, Stop-loss, Liquidation or resting limit price that a Candle crossed fills at that price, and when one Candle crossed both a Take-profit and a Stop-loss, the Stop-loss counts. This is the one place the simulation knows less than an exchange would; the README says so.
 - Fills, Take-profits, Stop-losses and Liquidations are announced politely, like Connection state (an addition to ADR 0014); prices still are not.
 - The worker keeps the Paper account in IndexedDB, written after every change; without storage it runs in memory and says so.
+
+## Layout
+
+Direction T2 on the design canvas (Marcin, 2026-12-03): an always-visible ticket column on the right with the Paper account at its top, and a Positions / Orders / History / Stats panel under the chart, which gets narrower. T1 (ticket as a side-panel tab) hid the Book while trading; T3 (ticket under a shortened Book) left too few Levels to see what a market Order would walk.
