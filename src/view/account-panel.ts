@@ -1,6 +1,7 @@
 import {
   MARKETS,
   type AccountView,
+  type ClosedTrade,
   type Increments,
   type MarketId,
   type PositionValue,
@@ -20,6 +21,8 @@ const paintedSteps: Partial<Record<MarketId, Increments | null>> = {}
 let changed = true
 const roots = new Set<HTMLElement>()
 const shown = new WeakMap<Element, string>()
+/** The History each root last painted: it is replaced, never changed, when a trade closes. */
+let historyShown = new WeakMap<HTMLElement, AccountView['history']>()
 
 /** Each Market's increments as the worker sent them, for the ticket's messages too. */
 export function incrementsFor(market: MarketId): Increments | null {
@@ -51,6 +54,104 @@ function sign(money: number): string {
 
 const BASE: Record<MarketId, string> = { 'BTC-USD': 'BTC', 'ETH-USD': 'ETH' }
 
+/** Hundredths of a percent as "+1.25%"; `signed` puts + before a gain. */
+function percent(hundredths: number, signed = false): string {
+  const text = formatUnits(Math.abs(hundredths), '0.01') + '%'
+  if (hundredths === 0) return text
+  return (hundredths < 0 ? '-' : signed ? '+' : '') + text
+}
+
+/** Money as hundredths of a percent of the $10,000 the account starts with. */
+const ofStart = (money: number) => Math.round(money / 1_000_000)
+
+const REASONS: Record<ClosedTrade['reason'], string> = {
+  manual: 'Closed',
+  'take-profit': 'Take-profit',
+  'stop-loss': 'Stop-loss',
+  liquidation: 'Liquidation',
+}
+
+const pad = (n: number) => String(n).padStart(2, '0')
+
+function clock(time: number): string {
+  const d = new Date(time)
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
+/** The Stats tab's fields; the account changes them as it closes trades and its equity moves. */
+function paintStats(field: HTMLElement, stats: AccountView['stats']): void {
+  switch (field.dataset.account) {
+    case 'return':
+      write(field, percent(ofStart(stats.totalReturn), true))
+      setAttribute(field, 'data-sign', sign(stats.totalReturn))
+      break
+    case 'return-money':
+      write(field, `${formatMoney(stats.totalReturn, true)} on $10,000`)
+      break
+    case 'realised':
+      write(field, formatMoney(stats.realised, true))
+      setAttribute(field, 'data-sign', sign(stats.realised))
+      break
+    case 'trades':
+      write(field, String(stats.trades))
+      break
+    case 'trades-note':
+      write(field, `${plural(stats.trades, 'closed trade')}, after fees`)
+      break
+    case 'win-rate':
+      write(field, stats.trades ? `${Math.round((stats.wins / stats.trades) * 100)}%` : '—')
+      break
+    case 'win-note':
+      write(field, `${stats.wins} won, ${stats.trades - stats.wins} lost`)
+      break
+    case 'best':
+    case 'worst': {
+      const money = field.dataset.account === 'best' ? stats.best : stats.worst
+      write(field, money === null ? '—' : formatMoney(money, true))
+      setAttribute(field, 'data-sign', money === null ? 'flat' : sign(money))
+      break
+    }
+    case 'drawdown':
+      write(field, percent(-Math.round(stats.maxDrawdown / 100)))
+      break
+    case 'peak':
+      write(field, `from an equity peak of ${formatMoney(stats.peak)}`)
+      break
+  }
+}
+
+/** Fills the History's fixed rows, newest first, hiding the rest (ADR 0002). */
+function paintHistory(root: HTMLElement, history: AccountView['history']): void {
+  if (historyShown.get(root) === history) return
+  const rows = root.querySelectorAll<HTMLElement>('[data-history-row]')
+  if (rows.length === 0) return
+  historyShown.set(root, history)
+  rows.forEach((row, i) => {
+    const trade = history[history.length - 1 - i]
+    row.hidden = !trade
+    if (!trade) return
+    const steps = incrementsFor(trade.market)
+    const part = (name: string) => row.querySelector(`[data-part="${name}"]`)
+    const price = (ticks: number) => (steps ? formatUnits(ticks, steps.price) : '—')
+    write(part('market'), trade.market)
+    write(part('side'), trade.side === 'long' ? 'Long' : 'Short')
+    setAttribute(part('side'), 'data-sign', trade.side === 'long' ? 'up' : 'down')
+    write(
+      part('size'),
+      steps ? `${formatUnitsTo(trade.size, steps.size, 5)} ${BASE[trade.market]}` : '—',
+    )
+    write(part('entry'), price(trade.entry))
+    write(part('exit'), price(trade.exit))
+    write(part('fees'), formatMoney(trade.fees))
+    write(part('pnl'), formatMoney(trade.pnl, true))
+    setAttribute(part('pnl'), 'data-sign', sign(trade.pnl))
+    write(part('reason'), REASONS[trade.reason])
+    write(part('time'), trade.at > 0 ? clock(trade.at) : '—')
+  })
+}
+
 function paintPosition(row: HTMLElement, position: PositionValue | undefined): void {
   row.hidden = !position
   if (!position) return
@@ -80,7 +181,11 @@ export function paintAccount(): void {
   const account = trading.account
   for (const market of MARKETS) {
     const steps = incrementsFor(market)
-    if (paintedSteps[market] !== steps) changed = true
+    if (paintedSteps[market] !== steps) {
+      changed = true
+      // Prices in the History were written without the increments: write them all again.
+      historyShown = new WeakMap()
+    }
     paintedSteps[market] = steps
   }
   if (account !== painted) changed = true
@@ -109,8 +214,14 @@ export function paintAccount(): void {
         case 'empty':
           field.hidden = account.positions.length > 0
           break
+        case 'no-history':
+          field.hidden = account.history.length > 0
+          break
+        default:
+          paintStats(field, account.stats)
       }
     }
+    paintHistory(root, account.history)
     for (const market of MARKETS) {
       const row = root.querySelector<HTMLElement>(`[data-position="${market}"]`)
       if (row)

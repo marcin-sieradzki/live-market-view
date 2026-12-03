@@ -69,8 +69,8 @@ export async function createPaperDesk({
     trade(command: Exclude<PaperCommand, { do: 'exits' }>, live: MarketState) {
       const result =
         command.do === 'close'
-          ? closePosition(account, live, command.market)
-          : placeMarketOrder(account, live, command)
+          ? closePosition(account, live, command.market, now())
+          : placeMarketOrder(account, live, command, now())
       if (result.filled) changed()
       return result
     },

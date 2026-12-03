@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { applyEvent, createMarketState, type MarketEvent } from '../market/market-state.ts'
 import { createFrameUpdater, type Wanted } from './frame-update.ts'
 import {
+  closePosition,
   createPaperAccount,
   placeMarketOrder,
   setExits,
@@ -336,11 +337,12 @@ describe('the Frame update, with the Paper account (ADR 0017)', () => {
     const account = createPaperAccount()
     const updater = createFrameUpdater()
     const first = updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))
-    expect(first?.account).toEqual({
+    expect(first?.account).toMatchObject({
       balance: 10_000_000_000,
       equity: 10_000_000_000,
       unrealised: 0,
       positions: [],
+      history: [],
     })
     expect(updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))).toBeNull()
 
@@ -380,5 +382,31 @@ describe('the Frame update, with the Paper account (ADR 0017)', () => {
     expect(
       updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))?.account?.positions[0],
     ).toMatchObject({ stopLoss: 9000 })
+  })
+
+  it('carries the History only when a trade closed, and the Stats whenever they moved', () => {
+    const state = createMarketState()
+    applyEvent(state, {
+      kind: 'increments',
+      receivedAt: 0,
+      market: 'BTC-USD',
+      increments: { price: '0.01', size: '0.00000001' },
+    })
+    applyEvent(state, book('BTC-USD', true, [9999, 100_000_000], [10000, 100_000_000]))
+    const account = createPaperAccount()
+    const updater = createFrameUpdater()
+    expect(
+      updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))?.account?.history,
+    ).toEqual([])
+    placeMarketOrder(account, state, { market: 'BTC-USD', side: 'buy', size: { usd: 50_000_000 } })
+    const opened = updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))?.account
+    expect(opened?.history).toBeUndefined()
+    expect(opened?.stats.maxDrawdown).toBeGreaterThan(0)
+
+    closePosition(account, state, 'BTC-USD', 7)
+    const closed = updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))?.account
+    expect(closed?.history).toMatchObject([{ reason: 'manual', at: 7 }])
+    expect(closed?.stats.trades).toBe(1)
+    expect(updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))).toBeNull()
   })
 })

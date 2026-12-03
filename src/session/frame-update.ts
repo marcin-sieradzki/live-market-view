@@ -25,6 +25,9 @@ import type { AccountValue } from '../market/paper-account.ts'
 /** The Paper account as the view gets it: `inMemory` when the browser gives it no storage. */
 export type AccountView = AccountValue & { inMemory?: true }
 
+/** The account in a Frame update: `history` only when a trade closed since the last one sent. */
+export type AccountUpdate = Omit<AccountView, 'history'> & { history?: AccountView['history'] }
+
 /** Levels per side the Book table shows (ADR 0002). */
 export const BOOK_ROWS = 16
 /** Rows of the Trades tab: the most Trades one Frame update carries per Market. */
@@ -112,7 +115,7 @@ export interface FrameUpdate {
   /** Present when it changed since the last Frame update. */
   clock?: SessionClock
   /** The Paper account valued at the Mid price, when any of it changed (ADR 0017). */
-  account?: AccountView
+  account?: AccountUpdate
   /**
    * The view must drop all it kept (Candles, Book rows, last price) before applying this update:
    * the source changed or Replay seeked, and this update starts the new state from scratch.
@@ -184,7 +187,11 @@ function candleChange(series: CandleSeries, sent: CandlesSent): Candle[] | null 
 function sameAccount(a: AccountView, b: AccountView | null): boolean {
   if (!b || a.balance !== b.balance || a.equity !== b.equity || a.unrealised !== b.unrealised)
     return false
-  if (a.inMemory !== b.inMemory) return false
+  if (a.inMemory !== b.inMemory || a.history !== b.history) return false
+  for (const key in a.stats) {
+    const k = key as keyof AccountView['stats']
+    if (a.stats[k] !== b.stats[k]) return false
+  }
   if (a.positions.length !== b.positions.length) return false
   return a.positions.every((p, i) => {
     const q = b.positions[i]!
@@ -238,8 +245,9 @@ export function createFrameUpdater() {
       const update: FrameUpdate = { markets: {} }
       let changed = false
       if (paper && !sameAccount(paper, account)) {
+        update.account =
+          paper.history === account?.history ? { ...paper, history: undefined } : paper
         account = paper
-        update.account = paper
         changed = true
       }
       if (received && (received.messages > 0 || received.events > 0)) {

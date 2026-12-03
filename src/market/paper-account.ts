@@ -18,6 +18,10 @@ const TAKER_FEE = { per: 5n, of: 10_000n }
 /** Liquidation when the margin left falls below 0.5% of the size at the Mid price (ADR 0017). */
 const MAINTENANCE = { per: 5n, of: 1_000n }
 export const MAX_LEVERAGE = 10
+/** Closed trades the History keeps, newest last; the Stats count every one. */
+export const HISTORY_LENGTH = 50
+/** Drawdown is in millionths of the equity peak. */
+const PER_MILLION = 1_000_000
 
 export type OrderSide = 'buy' | 'sell'
 export type PositionSide = 'long' | 'short'
@@ -34,12 +38,55 @@ export interface Position {
   /** Ticks: a Trade at or through it closes the Position at market (ADR 0017). Null when unset. */
   takeProfit: number | null
   stopLoss: number | null
+  /** Taker fees paid opening the size still held, charged to the trade when it closes. */
+  fees?: number
+}
+
+/** Why a Position, or part of one, closed: `manual` is a close or an Order on the other side. */
+export type CloseReason = 'manual' | 'take-profit' | 'stop-loss' | 'liquidation'
+
+/** One close in the History: the size closed, from its entry to its exit. */
+export interface ClosedTrade {
+  reason: CloseReason
+  market: MarketId
+  side: PositionSide
+  /** Units closed. */
+  size: number
+  /** Ticks, rounded: the average entry of the size closed and the average price it closed at. */
+  entry: number
+  exit: number
+  /** The opening fees of the size closed and the closing fee. */
+  fees: number
+  /** Realised P&L after fees: what the trade added to or took from the account. */
+  pnl: number
+  /** Wall time of the close, ms since the epoch. */
+  at: number
+}
+
+/** What the Stats tab shows, kept as trades close and the equity moves. */
+export interface TradeStats {
+  /** Closed trades, every one since the last Reset. */
+  trades: number
+  /** Trades whose P&L after fees was above 0. */
+  wins: number
+  /** The largest and smallest P&L after fees; null before the first trade. */
+  best: number | null
+  worst: number | null
+  /** Σ P&L after fees. */
+  realised: number
+  /** The highest equity yet, marked to the Mid price. */
+  peak: number
+  /** The deepest fall of equity from a peak, in millionths of that peak. */
+  maxDrawdown: number
 }
 
 export interface PaperAccount {
   /** Free money: what is not set aside as a Position's Margin. */
   balance: number
   positions: Partial<Record<MarketId, Position>>
+  /** The latest closed trades, oldest first; replaced, never changed in place, when one closes. */
+  history: ClosedTrade[]
+  stats: TradeStats
 }
 
 /** A market Order, sized in money to spend or in units of the Market's size increment. */
@@ -102,7 +149,7 @@ export interface PositionValue {
 
 /** A Position the account closed by itself, for the History tab and an announcement. */
 export interface Closed {
-  reason: 'liquidation' | 'take-profit' | 'stop-loss'
+  reason: Exclude<CloseReason, 'manual'>
   market: MarketId
   side: PositionSide
   /** Units closed. */
@@ -122,10 +169,25 @@ export interface AccountValue {
   equity: number
   unrealised: number
   positions: PositionValue[]
+  history: readonly ClosedTrade[]
+  /** `totalReturn` is equity less the $10,000 the account started with. */
+  stats: TradeStats & { totalReturn: number }
 }
 
 export function createPaperAccount(): PaperAccount {
-  return { balance: STARTING_BALANCE, positions: {} }
+  return { balance: STARTING_BALANCE, positions: {}, history: [], stats: createStats() }
+}
+
+export function createStats(): TradeStats {
+  return {
+    trades: 0,
+    wins: 0,
+    best: null,
+    worst: null,
+    realised: 0,
+    peak: STARTING_BALANCE,
+    maxDrawdown: 0,
+  }
 }
 
 /** Money for (ticks × units) is `ticks × units × num ÷ den`, exactly. */
@@ -139,7 +201,15 @@ function decimalAsFraction(value: string): { whole: bigint; places: number } {
   return { whole: BigInt(int + fraction), places: fraction.length }
 }
 
+const scales = new WeakMap<Increments, Scale>()
+
 function scaleOf(increments: Increments): Scale {
+  let scale = scales.get(increments)
+  if (!scale) scales.set(increments, (scale = makeScale(increments)))
+  return scale
+}
+
+function makeScale(increments: Increments): Scale {
   const tick = decimalAsFraction(increments.price)
   const unit = decimalAsFraction(increments.size)
   return {
@@ -226,22 +296,25 @@ export function placeMarketOrder(
   account: PaperAccount,
   state: MarketState,
   order: MarketOrder,
+  /** Wall time, ms since the epoch, for the History should the Order close anything. */
+  at = 0,
 ): OrderResult {
   const { leverage = 1 } = order
   if (!Number.isInteger(leverage) || leverage < 1 || leverage > MAX_LEVERAGE)
     return refuse('Leverage is a whole number from 1x to 10x.')
-  return fill(account, state, order, false).result
+  return fill(account, state, order, 'manual', at).result
 }
 
 /**
- * Walks the Book for an Order and nets it into the Market's Position. `isolated` keeps a loss past
- * the Position's margin off the free balance, as a Liquidation must.
+ * Walks the Book for an Order and nets it into the Market's Position, recording what it closes in
+ * the History. A Liquidation keeps a loss past the Position's margin off the free balance.
  */
 function fill(
   account: PaperAccount,
   state: MarketState,
   order: MarketOrder,
-  isolated: boolean,
+  reason: CloseReason,
+  at: number,
 ): { result: OrderResult; realised: number; returned: number } {
   const refused = (reason: string) => ({ result: refuse(reason), realised: 0, returned: 0 })
   const { market, side, size } = order
@@ -265,10 +338,14 @@ function fill(
   const held = account.positions[market]
   const sameSide = !held || (held.side === 'long') === (side === 'buy')
   const closing = sameSide ? 0 : Math.min(held.size, taken.units)
+  const closePriceUnits =
+    closing === taken.units ? taken.priceUnits : priceUnitsOfFirst(taken.fills, closing)
   const closeNotional =
+    closing === taken.units ? notional : Number(divide(closePriceUnits * scale.num, scale.den))
+  const closeFee =
     closing === taken.units
-      ? notional
-      : Number(divide(priceUnitsOfFirst(taken.fills, closing) * scale.num, scale.den))
+      ? fee
+      : Number(divide(closePriceUnits * scale.num * TAKER_FEE.per, scale.den * TAKER_FEE.of))
   const openNotional = notional - closeNotional
   const opening = taken.units - closing
   if (withExits && opening === 0)
@@ -277,17 +354,38 @@ function fill(
   let balance = account.balance - fee
   let next: Position | undefined = held
   let realised = 0
+  let trade: ClosedTrade | null = null
   if (held && closing > 0) {
     const all = closing === held.size
+    const heldFees = held.fees ?? 0
     const cost = all ? held.cost : mulDiv(held.cost, closing, held.size)
     const margin = all ? held.margin : mulDiv(held.margin, closing, held.size)
+    const entryFees = all ? heldFees : mulDiv(heldFees, closing, held.size)
     realised = held.side === 'long' ? closeNotional - cost : cost - closeNotional
-    balance += margin + realised
+    let back = margin + realised - closeFee
     // Isolated margin: what the Position lost past its own margin is not the balance's to pay.
-    if (isolated) balance = Math.max(balance, account.balance)
+    if (reason === 'liquidation') back = Math.max(back, 0)
+    balance = account.balance - (fee - closeFee) + back
     next = all
       ? undefined
-      : { ...held, size: held.size - closing, cost: held.cost - cost, margin: held.margin - margin }
+      : {
+          ...held,
+          size: held.size - closing,
+          cost: held.cost - cost,
+          margin: held.margin - margin,
+          fees: heldFees - entryFees,
+        }
+    trade = {
+      reason,
+      market,
+      side: held.side,
+      size: closing,
+      entry: Number(divide(BigInt(cost) * scale.den, BigInt(closing) * scale.num)),
+      exit: Number(divide(closePriceUnits, BigInt(closing))),
+      fees: entryFees + closeFee,
+      pnl: back - margin - entryFees,
+      at,
+    }
   }
   if (opening > 0) {
     const leverage = next?.leverage ?? order.leverage ?? 1
@@ -300,6 +398,7 @@ function fill(
           size: next.size + opening,
           cost: next.cost + openNotional,
           margin: next.margin + margin,
+          fees: (next.fees ?? 0) + fee - closeFee,
         }
       : {
           side: side === 'buy' ? 'long' : 'short',
@@ -309,6 +408,7 @@ function fill(
           leverage,
           takeProfit: null,
           stopLoss: null,
+          fees: fee - closeFee,
         }
     if (order.takeProfit != null) next.takeProfit = order.takeProfit
     if (order.stopLoss != null) next.stopLoss = order.stopLoss
@@ -317,6 +417,8 @@ function fill(
   account.balance = balance
   if (next) account.positions[market] = next
   else delete account.positions[market]
+  if (trade) record(account, trade)
+  markEquity(account, state)
   const result: OrderResult = {
     filled: true,
     market,
@@ -335,11 +437,63 @@ export function closePosition(
   account: PaperAccount,
   state: MarketState,
   market: MarketId,
+  /** Wall time, ms since the epoch, for the History. */
+  at = 0,
 ): OrderResult {
   const held = account.positions[market]
   if (!held) return refuse(`There is no ${market} Position to close.`)
   const side = held.side === 'long' ? 'sell' : 'buy'
-  return placeMarketOrder(account, state, { market, side, size: { units: held.size } })
+  return placeMarketOrder(account, state, { market, side, size: { units: held.size } }, at)
+}
+
+/** Adds a closed trade to the History and the Stats. */
+function record(account: PaperAccount, trade: ClosedTrade): void {
+  const history = [...account.history, trade]
+  account.history = history.length > HISTORY_LENGTH ? history.slice(-HISTORY_LENGTH) : history
+  const stats = account.stats
+  stats.trades += 1
+  if (trade.pnl > 0) stats.wins += 1
+  stats.best = stats.best === null ? trade.pnl : Math.max(stats.best, trade.pnl)
+  stats.worst = stats.worst === null ? trade.pnl : Math.min(stats.worst, trade.pnl)
+  stats.realised += trade.pnl
+}
+
+/**
+ * Equity marked to the Mid price: balance plus every Position's margin and unrealised P&L. Null
+ * while a Market with a Position has no Mid price or a Stale Book, whose prices are not to be
+ * trusted (ADR 0007).
+ */
+function equityAt(account: PaperAccount, state: MarketState): number | null {
+  let equity = account.balance
+  for (const market of MARKETS) {
+    const position = account.positions[market]
+    if (!position) continue
+    const data = state.markets[market]
+    const twice = twiceMid(state, market)
+    if (!data.increments || data.book.stale || twice === null) return null
+    const scale = scaleOf(data.increments)
+    const value = Number(divide(twice * BigInt(position.size) * scale.num, 2n * scale.den))
+    const pnl = position.side === 'long' ? value - position.cost : position.cost - value
+    equity += position.margin + pnl
+  }
+  return equity
+}
+
+/** Raises the equity peak or deepens the max drawdown, from equity now. */
+function markEquity(account: PaperAccount, state: MarketState): void {
+  const equity = equityAt(account, state)
+  if (equity === null) return
+  const stats = account.stats
+  if (equity >= stats.peak) stats.peak = equity
+  else if (stats.peak > 0) {
+    const drawdown = mulDiv(stats.peak - equity, PER_MILLION, stats.peak)
+    if (drawdown > stats.maxDrawdown) stats.maxDrawdown = drawdown
+  }
+}
+
+function hasPositions(account: PaperAccount): boolean {
+  for (const market of MARKETS) if (account.positions[market]) return true
+  return false
 }
 
 /** Best bid plus best ask: twice the Mid price, in ticks; null while a side is empty. */
@@ -438,6 +592,18 @@ export function applyMarketEvent(
   event: MarketEvent,
 ): Closed[] {
   if (event.kind !== 'book' && event.kind !== 'trade') return []
+  const closed = closeIfReached(account, state, event)
+  // A Book change moves the Mid price, so equity: the Stats' drawdown follows it.
+  if (event.kind === 'book' && closed.length === 0 && hasPositions(account))
+    markEquity(account, state)
+  return closed
+}
+
+function closeIfReached(
+  account: PaperAccount,
+  state: MarketState,
+  event: Extract<MarketEvent, { kind: 'book' | 'trade' }>,
+): Closed[] {
   const { market } = event
   const position = account.positions[market]
   const data = state.markets[market]
@@ -455,8 +621,8 @@ export function applyMarketEvent(
     account,
     state,
     { market, side, size: { units: position.size } },
-    // Only a Liquidation keeps a loss past the margin off the balance, as a manual close does not.
-    reason === 'liquidation',
+    reason,
+    event.receivedAt,
   )
   if (!result.filled) return []
   return [
@@ -516,10 +682,13 @@ export function valueAccount(account: PaperAccount, state: MarketState): Account
       stopLoss: position.stopLoss ?? null,
     })
   }
+  const equity = account.balance + held + unrealised
   return {
     balance: account.balance,
-    equity: account.balance + held + unrealised,
+    equity,
     unrealised,
     positions,
+    history: account.history,
+    stats: { ...account.stats, totalReturn: equity - STARTING_BALANCE },
   }
 }
