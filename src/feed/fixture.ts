@@ -26,13 +26,27 @@ interface RawMessage {
   channel?: string
   sequence_num: number
   timestamp?: string
-  events?: { type?: string; trades?: { time: string }[]; updates?: { event_time: string }[] }[]
+  events?: {
+    type?: string
+    trades?: { time: string; trade_id: string }[]
+    updates?: { event_time: string }[]
+  }[]
 }
 
-/** A recorded message as sent `shiftMs` later, numbered `seq` on its connection. */
-function restamp(text: string, seq: number, shiftMs: number): string {
+/**
+ * A recorded message as sent `shiftMs` later, numbered `seq` on its connection, its trade ids
+ * raised by `idShift`.
+ */
+function restamp(text: string, seq: number, shiftMs: number, idShift: number): string {
   const message = JSON.parse(text) as RawMessage
   message.sequence_num = seq
+  if (idShift !== 0) {
+    for (const event of message.events ?? []) {
+      for (const trade of event.trades ?? []) {
+        trade.trade_id = String(Number(trade.trade_id) + idShift)
+      }
+    }
+  }
   if (shiftMs !== 0) {
     if (message.timestamp) message.timestamp = shiftTime(message.timestamp, shiftMs)
     for (const event of message.events ?? []) {
@@ -51,7 +65,9 @@ function restamp(text: string, seq: number, shiftMs: number): string {
  *
  * The fixture keeps one clock from its first connection on. Like Coinbase, each new connection
  * starts again with the snapshots and sequence number 0; its exchange times are moved forward by
- * the fixture's time, so Trades keep moving forward after a reconnect. `gapAt` and `silenceAt`
+ * the fixture's time, and every pass through the file (a loop or a new connection) raises the trade
+ * ids, so Trades keep moving forward and none is dropped as a repeat. Only the first pass sends the
+ * recent-Trades snapshot: on a real reconnect it repeats Trades already taken. `gapAt` and `silenceAt`
  * break the Feed once each, so the app's Stale and reconnect can be seen (ADR 0007).
  */
 export function connectFixture(text: string, options: FixtureOptions): Connect {
@@ -63,10 +79,24 @@ export function connectFixture(text: string, options: FixtureOptions): Connect {
       const tab = line.indexOf('\t')
       const message = line.slice(tab + 1)
       const raw = JSON.parse(message) as RawMessage
-      // Coinbase sends the recent Trades once per connection; a loop must not send them again.
       const tradeSnapshot = raw.channel === 'market_trades' && raw.events?.[0]?.type === 'snapshot'
       return { at: Number(line.slice(0, tab)), message, seq: raw.sequence_num, tradeSnapshot }
     })
+  let lowestId = Infinity
+  let highestId = -Infinity
+  for (const line of lines) {
+    const raw = JSON.parse(line.message) as RawMessage
+    for (const event of raw.events ?? []) {
+      for (const trade of event.trades ?? []) {
+        lowestId = Math.min(lowestId, Number(trade.trade_id))
+        highestId = Math.max(highestId, Number(trade.trade_id))
+      }
+    }
+  }
+  /** How far each pass raises the trade ids: past every id of the pass before. */
+  const idStep = highestId >= lowestId ? highestId - lowestId + 1 : 0
+  /** Passes through the file so far, across loops and connections. */
+  let passes = 0
   const start = lines[0]?.at ?? 0
   const period = (lines.at(-1)?.at ?? start) - start + LOOP_PAUSE_MS
   const gapAtMs = options.gapAt === undefined ? Infinity : options.gapAt * 1000
@@ -86,6 +116,7 @@ export function connectFixture(text: string, options: FixtureOptions): Connect {
     }
     let opened = 0
     let loop = 0
+    let pass = 0
     let next = 0
     let seq = 0
     /** Plays every line due by `elapsed` ms into this connection, then waits for the next. */
@@ -96,6 +127,7 @@ export function connectFixture(text: string, options: FixtureOptions): Connect {
           if (!options.loop) return close()
           loop += 1
           next = 0
+          pass = passes++
         }
         const line = lines[next]!
         const due = loop * period + line.at - start
@@ -103,7 +135,7 @@ export function connectFixture(text: string, options: FixtureOptions): Connect {
           cancel = schedule(() => play(due), due - elapsed)
           return
         }
-        if (loop > 0 && line.tradeSnapshot) {
+        if (pass > 0 && line.tradeSnapshot) {
           next += 1
           continue
         }
@@ -117,8 +149,11 @@ export function connectFixture(text: string, options: FixtureOptions): Connect {
           seq += 1
         }
         const shift = opened - origin! + loop * period
+        const idShift = pass * idStep
         handlers.message(
-          seq === line.seq && shift === 0 ? line.message : restamp(line.message, seq, shift),
+          seq === line.seq && shift === 0 && idShift === 0
+            ? line.message
+            : restamp(line.message, seq, shift, idShift),
         )
         seq += 1
         next += 1
@@ -127,6 +162,7 @@ export function connectFixture(text: string, options: FixtureOptions): Connect {
     cancel = schedule(() => {
       opened = now()
       origin ??= opened
+      pass = passes++
       handlers.open()
       play(0)
     }, 0)

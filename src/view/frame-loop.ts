@@ -24,7 +24,7 @@ import { createFrameMetrics, recordFrame, watchLongFrames } from './metrics.ts'
 import { readPalette, type Palette } from './palette.ts'
 import { paintStatusBar, readStatusPalette, showCandlesDrawn } from './status-bar.ts'
 import { paintTopBar, topBarFading } from './top-bar.ts'
-import { applyTrades, paintTrades } from './trades-table.ts'
+import { applyTrades, paintTrades, resetTrades } from './trades-table.ts'
 import { useUi } from './ui-store.ts'
 
 interface Painted {
@@ -165,6 +165,8 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
       awaitingRebuild.add(market)
     }
     resetBookRows()
+    resetTrades()
+    chart.reset()
     if (connection !== 'reconnecting') {
       connection = 'reconnecting'
       announce([`Connection ${connection}.`])

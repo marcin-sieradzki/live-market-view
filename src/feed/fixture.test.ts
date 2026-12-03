@@ -13,6 +13,7 @@ function play(options: Omit<FixtureOptions, 'schedule' | 'now'> = {}) {
   const timers = fakeTimers()
   const log: string[] = []
   const tradeTimes: string[] = []
+  const tradeIds: string[] = []
   const connect = connectFixture(RECORDING, {
     schedule: timers.schedule,
     now: timers.now,
@@ -24,11 +25,14 @@ function play(options: Omit<FixtureOptions, 'schedule' | 'now'> = {}) {
       message: (text) => {
         const message = JSON.parse(text)
         log.push(`${message.sequence_num}@${timers.now()}`)
-        for (const trade of message.events[0]?.trades ?? []) tradeTimes.push(trade.time)
+        for (const trade of message.events[0]?.trades ?? []) {
+          tradeTimes.push(trade.time)
+          tradeIds.push(trade.trade_id)
+        }
       },
       close: () => log.push('close'),
     })
-  return { timers, log, tradeTimes, open }
+  return { timers, log, tradeTimes, tradeIds, open }
 }
 
 describe('the fixture Feed', () => {
@@ -91,6 +95,16 @@ describe('the fixture Feed', () => {
     // Loops come 1.5 s apart: the file's 0.5 s plus the 1 s pause.
     timers.advance(3500)
     expect(kinds).toEqual(['market_trades:0', 'heartbeats:1', 'heartbeats:2', 'heartbeats:3'])
+  })
+
+  it('gives every Trade of a loop or a new connection a new, higher id, so none is taken for a repeat', () => {
+    const f = play({ loop: true })
+    const first = f.open()
+    f.timers.advance(2500)
+    first.close()
+    f.open()
+    f.timers.advance(500)
+    expect(f.tradeIds).toEqual(['1', '2', '3'])
   })
 
   it('skips one sequence number, once, at `gapAt` seconds into the fixture', () => {
