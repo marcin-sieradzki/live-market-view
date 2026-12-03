@@ -114,8 +114,14 @@ export function startFrameLoop(feed: FeedChoice) {
     const painted = markets[market]
     // The chart decides itself whether its base canvas needs a redraw (ADR 0012).
     if (palette) {
-      const increment = painted.increments?.price ?? null
-      chart.paint(market, interval, increment, palette, connection === 'live', performance.now())
+      chart.paint(
+        market,
+        interval,
+        painted.increments,
+        palette,
+        connection === 'live',
+        performance.now(),
+      )
       showCandlesDrawn(chart.visible(), chart.total(market, interval))
     }
     if (dirty || domChanged) {

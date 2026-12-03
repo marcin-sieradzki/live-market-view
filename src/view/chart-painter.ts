@@ -1,14 +1,18 @@
 import type { Candle } from '../session/protocol.ts'
 import { firstFrom } from './candle-mirror.ts'
+import type { Range } from './chart-view.ts'
 import { formatUnits } from './format.ts'
 import type { Palette } from './palette.ts'
 
 const AXIS_RIGHT = 84
 const AXIS_BOTTOM = 22
-/** CSS pixels per Candle until zoom arrives (ticket #6). */
-const CANDLE_WIDTH = 9
-/** Empty slots right of the newest Candle, so the live dot has room. */
-const RIGHT_SLOTS = 3
+
+/** The plot's width and height for a canvas size, or null when too small to draw in. */
+export function plotSize(width: number, height: number): { plotW: number; plotH: number } | null {
+  const plotW = width - AXIS_RIGHT
+  const plotH = height - AXIS_BOTTOM
+  return plotW < 60 || plotH < 80 ? null : { plotW, plotH }
+}
 
 /** Where everything sits, worked out once per base redraw and shared with the top canvas. */
 export interface ChartLayout {
@@ -22,36 +26,42 @@ export interface ChartLayout {
   interval: number
   slot: number
   t0: number
-  /** Index of the first visible Candle in the mirror; the newest one is the forming Candle. */
+  /** Indexes of the first visible Candle in the mirror and one past the last; the newest Candle is the forming one. */
   first: number
+  end: number
   lo: number
   hi: number
   vmax: number
 }
 
-/** The latest Candles that fit (ADR 0012: only visible Candles are drawn). */
+/** The Candles in `range` and the scales they need (ADR 0012: only visible Candles are drawn). */
 export function layoutChart(
   candles: readonly Candle[],
   interval: number,
   width: number,
   height: number,
+  range: Range,
 ): ChartLayout | null {
-  const plotW = width - AXIS_RIGHT
-  const plotH = height - AXIS_BOTTOM
+  const plot = plotSize(width, height)
   const newest = candles.at(-1)
-  if (!newest || plotW < 60 || plotH < 80) return null
-  const slots = Math.max(4, Math.floor(plotW / CANDLE_WIDTH))
-  const slot = plotW / slots
-  const t0 = newest.start - (slots - RIGHT_SLOTS - 1) * interval
-  const first = firstFrom(candles, t0)
+  if (!newest || !plot) return null
+  const { plotW, plotH } = plot
+  const slot = plotW / range.slots
+  const t0 = range.start
+  const first = firstFrom(candles, t0 - interval)
+  const end = firstFrom(candles, t0 + range.slots * interval)
   let lo = Infinity
   let hi = -Infinity
   let vmax = 0
-  for (let i = first; i < candles.length; i += 1) {
+  for (let i = first; i < end; i += 1) {
     const c = candles[i]!
     if (c.low < lo) lo = c.low
     if (c.high > hi) hi = c.high
     if (c.volume > vmax) vmax = c.volume
+  }
+  if (lo > hi) {
+    lo = newest.low
+    hi = newest.high
   }
   const pad = Math.max((hi - lo) * 0.08, 5)
   const volH = Math.round(plotH * 0.17)
@@ -66,14 +76,16 @@ export function layoutChart(
     slot,
     t0,
     first,
+    end,
     lo: lo - pad,
     hi: hi + pad * 1.6,
     vmax: vmax || 1,
   }
 }
 
-/** True when the forming Candle still fits the scales the base canvas was drawn with. */
-export function fitsLayout(layout: ChartLayout, candle: Candle): boolean {
+/** True when the forming Candle is off the plot or still fits the scales the base canvas was drawn with. */
+export function fitsLayout(layout: ChartLayout, candle: Candle, formingIndex: number): boolean {
+  if (formingIndex >= layout.end) return true
   return candle.low >= layout.lo && candle.high <= layout.hi && candle.volume <= layout.vmax
 }
 
@@ -103,6 +115,12 @@ const clockMinutes = new Intl.DateTimeFormat('en-GB', {
   hour12: false,
 })
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
+
+/** A Candle's start as the crosshair and the legend show it: day and clock, with seconds below 1m. */
+export function candleTime(start: number, interval: number): string {
+  const clock = interval < 60 * SECOND ? clockSeconds : clockMinutes
+  return `${day.format(start)} ${clock.format(start)}`
+}
 
 function timeLabel(time: number, step: number): string {
   if (step < 60 * SECOND) return clockSeconds.format(time)
@@ -198,7 +216,7 @@ export function paintBase(
 
   // Closed Candles and their volume: one fill for bodies and wicks, one for dots, per colour.
   const bw = bodyWidth(l)
-  const closedEnd = candles.length - 1
+  const closedEnd = Math.min(l.end, candles.length - 1)
   ctx.save()
   ctx.beginPath()
   ctx.rect(0, 0, l.plotW, l.plotH)
@@ -221,7 +239,7 @@ export function paintBase(
     ctx.globalAlpha = 1
   }
   ctx.restore()
-  return Math.max(0, candles.length - l.first)
+  return l.end - l.first
 }
 
 /**
@@ -303,14 +321,83 @@ export function paintTop(
   }
   ctx.restore()
 
-  const label = formatUnits(forming.close, increment)
+  axisLabel(ctx, l, formatUnits(forming.close, increment), ly, colour, palette.panel, palette)
+}
+
+/** A label in a rounded pill on the price axis, kept inside the price area. */
+function axisLabel(
+  ctx: CanvasRenderingContext2D,
+  l: ChartLayout,
+  label: string,
+  at: number,
+  fill: string,
+  ink: string,
+  palette: Palette,
+): void {
+  const ly = Math.min(Math.max(at, 10), l.priceH - 10)
   ctx.font = `600 11px ${palette.number}`
   ctx.textBaseline = 'middle'
   ctx.textAlign = 'left'
-  ctx.fillStyle = colour
+  ctx.fillStyle = fill
   ctx.beginPath()
   ctx.roundRect(l.plotW + 4, ly - 10, l.width - l.plotW - 8, 20, 6)
   ctx.fill()
-  ctx.fillStyle = palette.panel
+  ctx.fillStyle = ink
   ctx.fillText(label, l.plotW + 10, ly + 0.5)
+}
+
+/** Where the crosshair is: the Candle slot it marks, and its height in CSS pixels. */
+export interface Crosshair {
+  start: number
+  y: number
+}
+
+/** The y of a price, for placing the keyboard's crosshair on a Candle's close. */
+export function priceY(l: ChartLayout, price: number): number {
+  return y(l, price)
+}
+
+/**
+ * The crosshair on the top canvas: dashed lines through the Candle slot and the pointer's height,
+ * with the price there and the slot's time in pills on the axes.
+ */
+export function paintCrosshair(
+  ctx: CanvasRenderingContext2D,
+  l: ChartLayout,
+  cross: Crosshair,
+  increment: string,
+  palette: Palette,
+): void {
+  const cx = Math.round(x(l, cross.start)) + 0.5
+  const cy = Math.round(cross.y) + 0.5
+  const onPrice = cross.y >= 0 && cross.y <= l.priceH
+  ctx.save()
+  ctx.strokeStyle = palette.mut
+  ctx.lineWidth = 1
+  ctx.setLineDash([4, 4])
+  ctx.beginPath()
+  ctx.moveTo(cx, 0)
+  ctx.lineTo(cx, l.plotH)
+  if (onPrice) {
+    ctx.moveTo(0, cy)
+    ctx.lineTo(l.plotW, cy)
+  }
+  ctx.stroke()
+  ctx.restore()
+  if (onPrice) {
+    const price = Math.round(l.hi - (cross.y / l.priceH) * (l.hi - l.lo))
+    axisLabel(ctx, l, formatUnits(price, increment), cross.y, palette.fg, palette.panel, palette)
+  }
+  const label = candleTime(cross.start, l.interval)
+  ctx.font = `600 11px ${palette.number}`
+  const w = ctx.measureText(label).width + 16
+  const tx = Math.max(w / 2, Math.min(l.plotW - w / 2, cx))
+  ctx.fillStyle = palette.fg
+  ctx.beginPath()
+  ctx.roundRect(tx - w / 2, l.plotH + 2, w, l.height - l.plotH - 4, 6)
+  ctx.fill()
+  ctx.fillStyle = palette.panel
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(label, tx, (l.plotH + l.height) / 2 + 0.5)
 }

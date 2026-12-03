@@ -8,6 +8,8 @@ interface UiState {
   interval: Interval
   theme: Theme
   themeChosen: boolean
+  /** The chart is at Latest, following new Candles; set by the chart's view (chart.ts). */
+  following: boolean
   setMarket(market: MarketId): void
   setInterval(interval: Interval): void
   chooseTheme(theme: Theme): void
@@ -21,6 +23,7 @@ export const useUi = create<UiState>()((set) => ({
   interval: '1m',
   theme: start.theme,
   themeChosen: start.chosen,
+  following: true,
   setMarket: (market) => set({ market }),
   setInterval: (interval) => set({ interval }),
   chooseTheme: (theme) => {
