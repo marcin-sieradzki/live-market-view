@@ -740,25 +740,74 @@ function closeOn(
   }
   if (!reason) return []
   const side = position.side === 'long' ? 'sell' : 'buy'
-  const { result, realised, returned } = fill(
+  const filled = fill(
     account,
     state,
     { market, side, size: { units: position.size } },
     reason === 'liquidation' ? LIQUIDATION : CLOSE,
   )
-  if (!result.filled) return []
-  return [
-    {
-      reason,
-      market,
-      side: position.side,
-      size: result.size,
-      price: result.price,
-      fee: result.fee,
-      realised,
-      returned,
-    },
-  ]
+  return filled.result.filled ? [closed(reason, market, position.side, filled)] : []
+}
+
+function closed(
+  reason: Closed['reason'],
+  market: MarketId,
+  side: PositionSide,
+  { result, realised, returned }: Filled,
+): Closed {
+  const { size, price, fee } = result as FilledResult
+  return { reason, market, side, size, price, fee, realised, returned }
+}
+
+/** The whole size taken at one price, as a Candle's crossing gives it. */
+const atOnePrice = (price: number, units: number): Taken => ({
+  fills: [{ price, units }],
+  priceUnits: BigInt(price) * BigInt(units),
+  units,
+})
+
+/**
+ * Closes the Market's whole Position at one price, without the Book: for catching up from
+ * Candles, where a Take-profit, Stop-loss or Liquidation fills at its own price (ADR 0017).
+ */
+export function closeAt(
+  account: PaperAccount,
+  market: MarketId,
+  reason: Closed['reason'],
+  price: number,
+  increments: Increments,
+): Closed | null {
+  const position = account.positions[market]
+  if (!position) return null
+  const side = position.side === 'long' ? 'sell' : 'buy'
+  const taken = atOnePrice(price, position.size)
+  const isolated = reason === 'liquidation'
+  const filled = settle(account, { market, side }, taken, scaleOf(increments), TAKER_FEE, isolated)
+  return filled.result.filled ? closed(reason, market, position.side, filled) : null
+}
+
+/** The Mid price in ticks at which a Position is liquidated; null when none can reach it. */
+export const liquidationOf = (position: Position, increments: Increments) =>
+  liquidationPrice(position, scaleOf(increments))
+
+/**
+ * Fills a resting Order whole at its price, as maker. Null, and it keeps resting, when the
+ * Position changed since it was placed and the balance no longer covers it.
+ */
+export function fillOrderAt(
+  account: PaperAccount,
+  order: RestingOrder,
+  increments: Increments,
+): LimitFill | null {
+  account.balance += order.reserved
+  const taken = atOnePrice(order.price, order.size)
+  const settled = settle(account, order, taken, scaleOf(increments), MAKER_FEE, false)
+  if (!settled.result.filled) {
+    account.balance -= order.reserved
+    return null
+  }
+  account.orders.splice(account.orders.indexOf(order), 1)
+  return { ...settled.result, levels: 0, reason: 'limit', order: order.id }
 }
 
 function fillThrough(
@@ -769,26 +818,12 @@ function fillThrough(
   if (account.orders.length === 0) return []
   const data = state.markets[event.market]
   if (data.book.stale || !data.increments) return []
-  const scale = scaleOf(data.increments)
   const fills: LimitFill[] = []
   for (const order of [...account.orders]) {
     if (order.market !== event.market) continue
     const through = order.side === 'buy' ? event.price < order.price : event.price > order.price
-    if (!through) continue
-    account.balance += order.reserved
-    const taken = {
-      fills: [{ price: order.price, units: order.size }],
-      priceUnits: BigInt(order.price) * BigInt(order.size),
-      units: order.size,
-    }
-    const settled = settle(account, order, taken, scale, MAKER_FEE, false)
-    if (!settled.result.filled) {
-      // The Position changed since it was placed and the balance no longer covers it: it waits.
-      account.balance -= order.reserved
-      continue
-    }
-    account.orders.splice(account.orders.indexOf(order), 1)
-    fills.push({ ...settled.result, levels: 0, reason: 'limit', order: order.id })
+    const filled = through && fillOrderAt(account, order, data.increments)
+    if (filled) fills.push(filled)
   }
   return fills
 }
