@@ -22,7 +22,7 @@ describe('a market event written back as the Feed sends it', () => {
           seq: 0,
           receivedAt: 0,
           market: 'BTC-USD',
-          tradeId: '901',
+          tradeId: 901,
           price: 5695768,
           size: 83393,
           side: 'sell',
@@ -33,7 +33,7 @@ describe('a market event written back as the Feed sends it', () => {
           seq: 0,
           receivedAt: 0,
           market: 'ETH-USD',
-          tradeId: '902',
+          tradeId: 902,
           price: 301250,
           size: 100000000,
           side: 'buy',
@@ -55,8 +55,8 @@ describe('a market event written back as the Feed sends it', () => {
     const { seq, events } = readMessage(text, 50, FALLBACK_INCREMENTS)
     expect(seq).toBe(7)
     expect(events).toEqual([
-      expect.objectContaining({ kind: 'trade', tradeId: '901', price: 5695768, side: 'sell' }),
-      expect.objectContaining({ kind: 'trade', tradeId: '902', size: 100000000, side: 'buy' }),
+      expect.objectContaining({ kind: 'trade', tradeId: 901, price: 5695768, side: 'sell' }),
+      expect.objectContaining({ kind: 'trade', tradeId: 902, size: 100000000, side: 'buy' }),
     ])
   })
 

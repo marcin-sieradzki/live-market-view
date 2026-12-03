@@ -10,7 +10,7 @@ function trade(price: number, size: number, time: number, market: MarketId = 'BT
     seq: id,
     receivedAt: time + 40,
     market,
-    tradeId: String(5000 + id),
+    tradeId: 5000 + id,
     price,
     size,
     side: 'sell',

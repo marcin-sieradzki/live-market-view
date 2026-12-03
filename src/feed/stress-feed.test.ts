@@ -11,7 +11,7 @@ const trade = (id: number, at: number): MarketEvent => ({
   seq: 0,
   receivedAt: T0 + at,
   market: 'BTC-USD',
-  tradeId: String(id),
+  tradeId: id,
   price: 5_000_000,
   size: 10,
   side: 'buy',

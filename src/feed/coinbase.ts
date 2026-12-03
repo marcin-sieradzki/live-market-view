@@ -28,8 +28,27 @@ interface RawMessage {
   }[]
 }
 
-function byExchangeTime(a: MarketEvent, b: MarketEvent): number {
-  return a.kind === 'trade' && b.kind === 'trade' ? a.time - b.time : 0
+type TradeEvent = Extract<MarketEvent, { kind: 'trade' }>
+
+/** The microseconds within its millisecond of an ISO time; `Date.parse` keeps only the ms. */
+function microsWithinMs(time: string): number {
+  const dot = time.indexOf('.')
+  if (dot === -1) return 0
+  let end = dot + 1
+  while (end < time.length && time.charCodeAt(end) >= 48 && time.charCodeAt(end) <= 57) end += 1
+  return Number(time.slice(dot + 4, Math.min(end, dot + 7)).padEnd(3, '0'))
+}
+
+/**
+ * Exchange time to the microsecond, then trade id. Coinbase lists a message's Trades newest first,
+ * often several in one ms; market state takes each id once, in rising order, so an older sibling
+ * left after a newer one would be dropped.
+ */
+function byExchangeOrder(
+  a: { trade: TradeEvent; micros: number },
+  b: { trade: TradeEvent; micros: number },
+): number {
+  return a.trade.time - b.trade.time || a.micros - b.micros || a.trade.tradeId - b.trade.tradeId
 }
 
 /** One raw Feed message as market events; a message's Trades come out oldest first. */
@@ -51,24 +70,29 @@ export function readMessage(
   const seq = message.sequence_num
   const out: MarketEvent[] = []
   if (message.channel === 'market_trades') {
+    const trades: { trade: TradeEvent; micros: number }[] = []
     for (const event of message.events) {
       for (const trade of event.trades ?? []) {
         if (!isMarketId(trade.product_id)) continue
         const market = trade.product_id
-        out.push({
-          kind: 'trade',
-          seq,
-          receivedAt,
-          market,
-          tradeId: trade.trade_id,
-          price: toUnits(trade.price, increments[market].price),
-          size: toUnits(trade.size, increments[market].size),
-          side: trade.side === 'BUY' ? 'buy' : 'sell',
-          time: Date.parse(trade.time),
+        trades.push({
+          micros: microsWithinMs(trade.time),
+          trade: {
+            kind: 'trade',
+            seq,
+            receivedAt,
+            market,
+            tradeId: Number(trade.trade_id),
+            price: toUnits(trade.price, increments[market].price),
+            size: toUnits(trade.size, increments[market].size),
+            side: trade.side === 'BUY' ? 'buy' : 'sell',
+            time: Date.parse(trade.time),
+          },
         })
       }
     }
-    out.sort(byExchangeTime)
+    trades.sort(byExchangeOrder)
+    for (const { trade } of trades) out.push(trade)
   }
   if (message.channel === 'l2_data') {
     for (const event of message.events) {

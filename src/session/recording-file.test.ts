@@ -157,7 +157,7 @@ describe('a Recording file', () => {
           seq,
           receivedAt: at,
           market,
-          tradeId: String(900_000_000 + seq),
+          tradeId: 900_000_000 + seq,
           price: mid[market] + Math.round((rand() - 0.5) * 4),
           size: 1 + Math.floor(rand() * 1e8),
           side: rand() < 0.5 ? 'buy' : 'sell',

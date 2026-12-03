@@ -20,7 +20,7 @@ export function encodeMessage(
       const inc = increments[event.market]
       trades.push({
         product_id: event.market,
-        trade_id: event.tradeId,
+        trade_id: String(event.tradeId),
         price: fromUnits(event.price, inc.price),
         size: fromUnits(event.size, inc.size),
         time: new Date(event.time).toISOString(),

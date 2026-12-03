@@ -16,7 +16,7 @@ function trade(
     seq: id,
     receivedAt: time,
     market,
-    tradeId: String(1000 + id),
+    tradeId: 1000 + id,
     price,
     size,
     side,

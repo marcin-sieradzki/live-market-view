@@ -18,7 +18,7 @@ describe('the Coinbase feed adapter', () => {
         seq: 17,
         receivedAt: 1796280487400,
         market: 'BTC-USD',
-        tradeId: '1155430937',
+        tradeId: 1155430937,
         price: 5695785,
         size: 701921,
         side: 'sell',
@@ -86,6 +86,39 @@ describe('the Coinbase feed adapter', () => {
     expect(trades.map((t) => (t.kind === 'trade' ? t.price : null))).toEqual([
       5695800, 5695900, 5696000,
     ])
+  })
+
+  it('orders Trades of one millisecond by their microseconds, then by trade id', () => {
+    const trade = (id: string, time: string) => ({
+      product_id: 'BTC-USD',
+      trade_id: id,
+      price: '56960.00',
+      size: '0.001',
+      time,
+      side: 'SELL',
+    })
+    // Coinbase lists a message's Trades newest first, with microsecond times.
+    const message = JSON.stringify({
+      channel: 'market_trades',
+      timestamp: '2026-12-03T06:48:07.000000000Z',
+      sequence_num: 4,
+      events: [
+        {
+          type: 'update',
+          trades: [
+            trade('14', '2026-12-03T06:48:06.637900Z'),
+            trade('13', '2026-12-03T06:48:06.637900Z'),
+            trade('12', '2026-12-03T06:48:06.637350Z'),
+            trade('11', '2026-12-03T06:48:06.637010Z'),
+          ],
+        },
+      ],
+    })
+    const trades = parseMessage(message, 0, FALLBACK_INCREMENTS)
+    expect(trades.map((t) => (t.kind === 'trade' ? t.tradeId : null))).toEqual([11, 12, 13, 14])
+    expect(trades.map((t) => (t.kind === 'trade' ? t.time : null))).toEqual(
+      Array(4).fill(Date.UTC(2026, 11, 3, 6, 48, 6, 637)),
+    )
   })
 
   it('turns a level2 snapshot into one Book event per Market, with integer prices and sizes', () => {

@@ -105,7 +105,7 @@ export function applyEvent(state: MarketState, event: MarketEvent): void {
     case 'trade': {
       const market = state.markets[event.market]
       const { price, size, side, time } = event
-      const id = Number(event.tradeId)
+      const id = event.tradeId
       if (id <= market.lastTradeId) break
       if (Number.isFinite(id)) market.lastTradeId = id
       // `side` is the maker's (docs/coinbase-feed.md): a selling maker means the taker bought.

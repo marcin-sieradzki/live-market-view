@@ -34,7 +34,7 @@ function tradeAt(receivedAt: number, price: number): MarketEvent {
     seq: receivedAt,
     receivedAt,
     market: 'BTC-USD',
-    tradeId: String(receivedAt),
+    tradeId: receivedAt,
     price,
     size: 1,
     side: 'buy',

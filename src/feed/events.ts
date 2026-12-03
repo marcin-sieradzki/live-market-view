@@ -37,7 +37,8 @@ export type MarketEvent =
       seq: number
       receivedAt: number
       market: MarketId
-      tradeId: string
+      /** The exchange's trade id, increasing with exchange time. */
+      tradeId: number
       /** Ticks of the Market's price increment (ADR 0011). */
       price: number
       /** Units of the Market's size increment. */

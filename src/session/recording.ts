@@ -161,7 +161,7 @@ function append(chunk: Chunk, event: MarketEvent): void {
       chunk.kind[i] = event.side === 'buy' ? TRADE_BUY : TRADE_SELL
       chunk.market[i] = MARKETS.indexOf(event.market)
       // Market state takes each trade id once (a resubscribe resends some), so it is kept.
-      chunk.ref[i] = Number(event.tradeId)
+      chunk.ref[i] = event.tradeId
       chunk.time[i] = event.time - event.receivedAt
       pushLevels(chunk, [event.price, event.size])
       break
@@ -238,7 +238,7 @@ function decode(chunk: Chunk, i: number): MarketEvent {
       seq: 0,
       receivedAt,
       market,
-      tradeId: String(id),
+      tradeId: id,
       price: priceAt(chunk, from),
       size: sizeAt(chunk, from),
       side: kind === TRADE_BUY ? 'buy' : 'sell',

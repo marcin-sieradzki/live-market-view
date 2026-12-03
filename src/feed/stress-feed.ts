@@ -36,8 +36,8 @@ export function connectStress(source: StressFeedSource, options: StressFeedOptio
   for (const message of messages) {
     for (const event of message.events) {
       if (event.kind !== 'trade') continue
-      lowestId = Math.min(lowestId, Number(event.tradeId))
-      highestId = Math.max(highestId, Number(event.tradeId))
+      lowestId = Math.min(lowestId, event.tradeId)
+      highestId = Math.max(highestId, event.tradeId)
     }
   }
   const idStep = highestId >= lowestId ? highestId - lowestId + 1 : 0
@@ -52,7 +52,7 @@ export function connectStress(source: StressFeedSource, options: StressFeedOptio
       event.kind === 'trade'
         ? {
             ...event,
-            tradeId: String(Number(event.tradeId) + pass * idStep),
+            tradeId: event.tradeId + pass * idStep,
             time: event.time + pass * period,
           }
         : event,

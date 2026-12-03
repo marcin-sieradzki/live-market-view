@@ -15,7 +15,7 @@ function trade(
     seq,
     receivedAt: time + 80,
     market,
-    tradeId: String(seq),
+    tradeId: seq,
     price,
     size,
     side: 'buy',

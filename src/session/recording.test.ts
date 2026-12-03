@@ -173,7 +173,7 @@ describe('the Recording’s window', () => {
           seq,
           receivedAt: at,
           market: MARKETS[t % 2]!,
-          tradeId: String(seq),
+          tradeId: seq,
           price: 5_000_000,
           size: 7_000,
           side: 'buy',

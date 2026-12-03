@@ -146,3 +146,37 @@ describe('Frame updates during Replay', () => {
     expect([...replayCandles.entries()].sort()).toEqual([...liveCandles.entries()].sort())
   })
 })
+
+describe('a millisecond of Trades, from the adapter into market state', () => {
+  it('takes every Trade of a batch Coinbase lists newest first, none dropped as already seen', () => {
+    const trade = (id: string, time: string, price: string, size: string) => ({
+      product_id: 'BTC-USD',
+      trade_id: id,
+      price,
+      size,
+      time,
+      side: 'SELL',
+    })
+    const message = JSON.stringify({
+      channel: 'market_trades',
+      timestamp: '2026-12-03T06:48:07.000000000Z',
+      sequence_num: 4,
+      events: [
+        {
+          type: 'update',
+          trades: [
+            trade('103', '2026-12-03T06:48:06.637900Z', '56962.00', '0.003'),
+            trade('102', '2026-12-03T06:48:06.637500Z', '56961.00', '0.002'),
+            trade('101', '2026-12-03T06:48:06.637100Z', '56958.00', '0.001'),
+          ],
+        },
+      ],
+    })
+    const state = createMarketState()
+    for (const event of parseMessage(message, 0, FALLBACK_INCREMENTS)) applyEvent(state, event)
+    const btc = state.markets['BTC-USD']
+    expect(btc.stats).toEqual({ open: 5695800, high: 5696200, low: 5695800, volume: 600000 })
+    expect(btc.trades.total).toBe(3)
+    expect(btc.lastPrice).toBe(5696200)
+  })
+})

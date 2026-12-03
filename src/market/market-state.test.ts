@@ -10,7 +10,7 @@ function trade(market: 'BTC-USD' | 'ETH-USD', price: number, time: number): Mark
     seq,
     receivedAt: time + 50,
     market,
-    tradeId: String(seq),
+    tradeId: seq,
     price,
     size: 1000,
     side: 'buy',
