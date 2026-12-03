@@ -1,0 +1,288 @@
+import {
+  earliestEditSince,
+  candlesFrom,
+  newestStart,
+  type CandleSeries,
+} from '../market/candle-series.ts'
+import {
+  INTERVALS,
+  MARKETS,
+  type Candle,
+  type ConnectionState,
+  type Interval,
+  type Increments,
+  type MarketId,
+  type MarketState,
+  type SessionStats,
+  type Trade,
+  depthOf,
+  type Depth,
+} from '../market/market-state.ts'
+import { topLevels, type BookSide } from '../market/book.ts'
+import { tradesSince } from '../market/trade-ring.ts'
+
+/** Levels per side the Book table shows (ADR 0002). */
+export const BOOK_ROWS = 16
+/** Rows of the Trades tab: the most Trades one Frame update carries per Market. */
+export const TRADE_ROWS = 40
+/** Levels per side the depth chart draws (ADR 0010). */
+export const DEPTH_LEVELS = 60
+
+/** The side panel's tabs. */
+export const PANELS = ['book', 'trades', 'depth'] as const
+export type Panel = (typeof PANELS)[number]
+
+/**
+ * What the view shows, named in each pull so the update carries Trades and depth only while a tab
+ * draws them (ADR 0010).
+ */
+export interface Wanted {
+  market: MarketId
+  panel: Panel
+}
+
+/** One row of one side of the Book table, 0 nearest the Spread; size 0 means an empty row. */
+export interface BookRow {
+  row: number
+  price: number
+  size: number
+}
+
+/** The rows of the Book table that changed since the last Frame update. */
+export interface BookChange {
+  bids: BookRow[]
+  asks: BookRow[]
+}
+
+export interface MarketChange {
+  increments?: Increments
+  lastPrice?: number
+  /** Sent whenever a Trade changed them. */
+  stats?: SessionStats
+  book?: BookChange
+  /** The Book's Stale flag, when it changed (ADR 0007). */
+  stale?: boolean
+  /**
+   * Only while the Trades tab is open, for both Markets: the Trades since the last Frame update,
+   * oldest first, at most the newest `TRADE_ROWS`.
+   */
+  trades?: Trade[]
+  /** Only while the Depth tab is open, for its Market, when it changed. */
+  depth?: Depth
+  /** Per Interval that changed: the Candles appended since the last Frame plus the forming one. */
+  candles?: Partial<Record<Interval, Candle[]>>
+}
+
+/** What the worker received since the last Frame update, for the status bar. */
+export interface FrameStats {
+  /** Feed messages, as they came off the socket or the fixture. */
+  messages: number
+  /** Market events parsed from them. */
+  events: number
+}
+
+/** Which market state the view is shown, and where the Recording and the Playhead are (ADR 0013). */
+export interface SessionClock {
+  source: 'live' | 'replay'
+  /** The name of the Recording file Replay plays; absent for this Session's own Recording. */
+  file?: string
+  /** False only while Replay is paused. */
+  playing: boolean
+  /** Replay's speed: 1, 5 or 20. */
+  speed: number
+  /** Receive times the Recording covers, ms since the epoch; at most 5 minutes apart (ADR 0005). */
+  start: number
+  end: number
+  /** The moment shown: `end` while live. */
+  playhead: number
+}
+
+/** What changed since the last Frame update; the worker sends this and nothing else (ADR 0010). */
+export interface FrameUpdate {
+  connection?: ConnectionState
+  /** Gaps in the Feed since the last Frame update, when there were any. */
+  gaps?: number
+  markets: Partial<Record<MarketId, MarketChange>>
+  /** Absent when nothing was received since the last Frame update. */
+  stats?: FrameStats
+  /** Present when it changed since the last Frame update. */
+  clock?: SessionClock
+  /**
+   * The view must drop all it kept (Candles, Book rows, last price) before applying this update:
+   * the source changed or Replay seeked, and this update starts the new state from scratch.
+   */
+  reset?: true
+}
+
+interface Sent {
+  increments: Increments | null
+  lastPrice: number | null
+  stale: boolean
+  stats: SessionStats
+  tradesSeen: number
+  /** The depth last sent; null when the view must be sent it whole again. */
+  depth: Depth | null
+  /** Flat `[price, size, …]` of the rows last sent, per side. */
+  bids: number[]
+  asks: number[]
+}
+
+function sameStats(a: SessionStats, b: SessionStats): boolean {
+  return a.open === b.open && a.high === b.high && a.low === b.low && a.volume === b.volume
+}
+
+function sameNumbers(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false
+  return true
+}
+
+const BOOK_TAB: Wanted = { market: 'BTC-USD', panel: 'book' }
+
+function emptyRows(): number[] {
+  return new Array<number>(BOOK_ROWS * 2).fill(0)
+}
+
+/** The rows of a side that differ from those last sent; updates `shown` to match. */
+function changedRows(side: BookSide, shown: number[]): BookRow[] {
+  const top = topLevels(side, BOOK_ROWS)
+  const out: BookRow[] = []
+  for (let row = 0; row < BOOK_ROWS; row += 1) {
+    const price = top[row]?.price ?? 0
+    const size = top[row]?.size ?? 0
+    if (shown[row * 2] === price && shown[row * 2 + 1] === size) continue
+    shown[row * 2] = price
+    shown[row * 2 + 1] = size
+    out.push({ row, price, size })
+  }
+  return out
+}
+
+/** How far one Candle series has been sent: never resent whole (ADR 0010). */
+interface CandlesSent {
+  revision: number
+  edits: number
+  /** Start of the newest Candle sent; it may have been forming, so it is sent again. */
+  newest: number
+}
+
+function candleChange(series: CandleSeries, sent: CandlesSent): Candle[] | null {
+  if (series.revision === sent.revision) return null
+  const from = Math.min(sent.newest, earliestEditSince(series, sent.edits))
+  sent.revision = series.revision
+  sent.edits = series.edits
+  sent.newest = newestStart(series)
+  return candlesFrom(series, from)
+}
+
+export function createFrameUpdater() {
+  let connection: ConnectionState = 'offline'
+  let gaps = 0
+  const sent = {} as Record<MarketId, Sent>
+  const candlesSent = {} as Record<MarketId, Record<Interval, CandlesSent>>
+  for (const market of MARKETS) {
+    sent[market] = {
+      increments: null,
+      lastPrice: null,
+      stale: false,
+      stats: { open: null, high: null, low: null, volume: 0 },
+      tradesSeen: 0,
+      depth: null,
+      bids: emptyRows(),
+      asks: emptyRows(),
+    }
+    candlesSent[market] = {} as Record<Interval, CandlesSent>
+    for (const interval of INTERVALS) {
+      candlesSent[market][interval] = { revision: 0, edits: 0, newest: -Infinity }
+    }
+  }
+
+  return {
+    /** The change since the previous call, or null when there is none. */
+    take(state: MarketState, received?: FrameStats, wanted: Wanted = BOOK_TAB): FrameUpdate | null {
+      const update: FrameUpdate = { markets: {} }
+      let changed = false
+      if (received && (received.messages > 0 || received.events > 0)) {
+        update.stats = { messages: received.messages, events: received.events }
+        changed = true
+      }
+      if (state.connection !== connection) {
+        connection = state.connection
+        update.connection = connection
+        changed = true
+      }
+      if (state.gaps !== gaps) {
+        update.gaps = state.gaps - gaps
+        gaps = state.gaps
+        changed = true
+      }
+      for (const market of MARKETS) {
+        const data = state.markets[market]
+        const last = sent[market]
+        const change: MarketChange = {}
+        let marketChanged = false
+        if (wanted.panel === 'trades') {
+          const from = Math.max(last.tradesSeen, data.trades.total - TRADE_ROWS)
+          const trades = tradesSince(data.trades, from)
+          last.tradesSeen = data.trades.total
+          if (trades.length > 0) {
+            change.trades = trades
+            marketChanged = true
+          }
+        }
+        if (!sameStats(data.stats, last.stats)) {
+          last.stats = { ...data.stats }
+          change.stats = last.stats
+          marketChanged = true
+        }
+        if (wanted.panel === 'depth' && wanted.market === market) {
+          const depth = depthOf(state, market, DEPTH_LEVELS)
+          const before = last.depth
+          if (
+            !before ||
+            !sameNumbers(before.bids, depth.bids) ||
+            !sameNumbers(before.asks, depth.asks)
+          ) {
+            last.depth = depth
+            change.depth = depth
+            marketChanged = true
+          }
+        } else {
+          last.depth = null
+        }
+        if (data.increments !== last.increments && data.increments) {
+          change.increments = data.increments
+          marketChanged = true
+        }
+        if (data.lastPrice !== last.lastPrice && data.lastPrice !== null) {
+          change.lastPrice = data.lastPrice
+          marketChanged = true
+        }
+        if (data.book.stale !== last.stale) {
+          change.stale = data.book.stale
+          marketChanged = true
+        }
+        const bids = changedRows(data.book.bids, last.bids)
+        const asks = changedRows(data.book.asks, last.asks)
+        if (bids.length > 0 || asks.length > 0) {
+          change.book = { bids, asks }
+          marketChanged = true
+        }
+        for (const interval of INTERVALS) {
+          const candles = candleChange(data.candles[interval], candlesSent[market][interval])
+          if (!candles) continue
+          change.candles ??= {}
+          change.candles[interval] = candles
+          marketChanged = true
+        }
+        if (!marketChanged) continue
+        last.increments = data.increments
+        last.lastPrice = data.lastPrice
+        last.stale = data.book.stale
+        update.markets[market] = change
+        changed = true
+      }
+      return changed ? update : null
+    },
+  }
+}

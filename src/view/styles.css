@@ -1,0 +1,187 @@
+@layer ui-sdk;
+
+@import 'tailwindcss';
+@import '@ui-sdk/core/web.css' layer(components);
+
+/* Design D's tokens (home-repo designs/live-market-view), switched by `data-theme` on <html>.
+   Tailwind, ui-sdk and the canvas painters all read these. */
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --tray: #131315;
+  --panel: #1b1b1e;
+  --raise: #27272b;
+  --fg: #f4f4f5;
+  --mut: #a7a7b0;
+  --up: #4cc38a;
+  --down: #f28b82;
+  --grid: #3a3a40;
+  --hair: rgba(255, 255, 255, 0.1);
+  --upbar: rgba(76, 195, 138, 0.16);
+  --downbar: rgba(242, 139, 130, 0.16);
+  --acc: #7db4ff;
+  /* The last-price pill's tint at its peak: the most that keeps the change text at 4.5:1. */
+  --tint-peak: 16%;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --tray: #efeeeb;
+  --panel: #ffffff;
+  --raise: #f0efed;
+  --fg: #141416;
+  --mut: #5b5b62;
+  --up: #15734c;
+  --down: #b83a31;
+  --grid: #c9c9cd;
+  --hair: rgba(20, 20, 22, 0.11);
+  --upbar: rgba(21, 115, 76, 0.12);
+  --downbar: rgba(184, 58, 49, 0.1);
+  --acc: #1f5fc4;
+  --tint-peak: 6%;
+  /* The live accent, darkened for a white panel so its line, dot and tab underline reach 3:1. */
+  --live-1: #2f6fdc;
+  --live-2: #7c5ce6;
+  --live-3: #c93d8a;
+}
+
+:root {
+  --live-1: #5aa0ff;
+  --live-2: #a78bfa;
+  --live-3: #f06fb5;
+  --type-text: 'Schibsted Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --type-figure: 'Familjen Grotesk', 'Schibsted Grotesk', ui-sans-serif, sans-serif;
+  --type-number: 'JetBrains Mono', ui-monospace, monospace;
+
+  --ui-background: var(--panel);
+  --ui-foreground: var(--fg);
+  --ui-muted: var(--raise);
+  --ui-muted-foreground: var(--mut);
+  --ui-border: var(--hair);
+  --ui-input: var(--hair);
+  --ui-primary: var(--fg);
+  --ui-primary-foreground: var(--panel);
+  --ui-destructive: var(--down);
+  --ui-ring: var(--acc);
+  --ui-ring-border: var(--acc);
+  --ui-overlay: rgb(0 0 0 / 0.5);
+  --ui-shadow: none;
+  --ui-radius: 10px;
+  --ui-font-sans: var(--type-text);
+  --ui-font-mono: var(--type-number);
+}
+
+@theme inline {
+  --color-tray: var(--tray);
+  --color-panel: var(--panel);
+  --color-raise: var(--raise);
+  --color-fg: var(--fg);
+  --color-mut: var(--mut);
+  --color-up: var(--up);
+  --color-down: var(--down);
+  --color-grid: var(--grid);
+  --color-hair: var(--hair);
+  --color-live: var(--live-1);
+  --color-acc: var(--acc);
+  --font-text: var(--type-text);
+  --font-figure: var(--type-figure);
+  --font-number: var(--type-number);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--tray);
+  color: var(--fg);
+  font-family: var(--type-text);
+}
+
+/* The Book's depth bars grow from the right; the frame loop writes only --depth, 0 to 1, on each
+   row (ADR 0002). */
+.book-asks {
+  --bar: var(--downbar);
+  --side: var(--down);
+}
+
+.book-bids {
+  --bar: var(--upbar);
+  --side: var(--up);
+}
+
+.book-row {
+  background: linear-gradient(
+    to left,
+    transparent 6px,
+    var(--bar) 6px,
+    var(--bar) calc(6px + var(--depth, 0) * (100% - 12px)),
+    transparent 0
+  );
+}
+
+/* A size cell whose Level jumped by more than half flashes in its side's colour; the frame loop
+   writes only --flash, 1 fading to 0 over 0.45 s, and never more than three times a second. */
+.book-size {
+  margin-inline-end: -5px;
+  border-radius: 5px;
+  padding: 2px 5px;
+  background-color: color-mix(in srgb, var(--side) calc(var(--flash, 0) * 40%), transparent);
+}
+
+.book-size:empty {
+  padding: 0;
+}
+
+/* A Stale Book (ADR 0007) turns grey, bars and all, until a fresh snapshot rebuilds it. */
+[data-stale='true'] .book-asks,
+[data-stale='true'] .book-bids {
+  --bar: color-mix(in srgb, var(--mut) 14%, transparent);
+  --side: var(--mut);
+}
+
+[data-stale='true'] .book-row td {
+  color: var(--mut);
+}
+
+/* The last-price pill tints in the direction of each new trade price; the frame loop writes only
+   --tint, 1 fading to 0, and data-tick. */
+.price-pill {
+  --tick: var(--up);
+  background-color: color-mix(
+    in srgb,
+    var(--tick) calc(var(--tint, 0) * var(--tint-peak)),
+    var(--raise)
+  );
+}
+
+.price-pill[data-tick='down'] {
+  --tick: var(--down);
+}
+
+/* The selected side-panel tab is underlined with the live accent. */
+.side-tab[data-selected] {
+  background: linear-gradient(90deg, var(--live-1), var(--live-2) 55%, var(--live-3)) bottom / 100%
+    2px no-repeat;
+}
+
+/* In Replay the live accent gives way to grey (design D); the frame loop sets data-source. */
+:root[data-source='replay'] .side-tab[data-selected] {
+  background-image: linear-gradient(var(--mut), var(--mut));
+}
+
+/* Design D's motion is all off under reduced motion: the frame loop stops writing the flash and
+   the tint, and nothing here (or in ui-sdk) animates. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}

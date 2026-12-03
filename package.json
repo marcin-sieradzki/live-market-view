@@ -1,0 +1,60 @@
+{
+  "name": "live-market-view",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -b",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm run contrast && npm run test",
+    "contrast": "node scripts/contrast.mjs",
+    "budget": "node scripts/bundle-budget.mjs",
+    "fixture": "node scripts/make-fixture.mjs",
+    "fixture:candles": "node scripts/make-candle-fixture.mjs",
+    "perf:phone": "node scripts/phone-frames.mjs",
+    "perf:stress": "node scripts/stress-frames.mjs",
+    "a11y": "npm run build && node scripts/a11y.mjs"
+  },
+  "dependencies": {
+    "@fontsource/familjen-grotesk": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.3.0",
+    "@fontsource/schibsted-grotesk": "^5.3.0",
+    "@ui-sdk/core": "^0.1.0-beta.23",
+    "@ui-sdk/react": "^0.1.0-beta.23",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.29.17",
+    "@eslint/js": "^10.0.1",
+    "@rolldown/plugin-babel": "^0.3.2",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "axe-core": "^4.14.1",
+    "babel-plugin-react-compiler": "^1.0.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0",
+    "playwright": "1.63.0",
+    "prettier": "^3.10.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

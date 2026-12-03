@@ -1,0 +1,195 @@
+import { applyEvent, createMarketState, type MarketEvent } from '../market/market-state.ts'
+import {
+  createFrameUpdater,
+  type FrameUpdate,
+  type SessionClock,
+  type Wanted,
+} from './frame-update.ts'
+import {
+  createRecording,
+  playTo,
+  record,
+  recordingSpan,
+  replayFrom,
+  replayInWindow,
+  type Recording,
+  type Replay,
+} from './recording.ts'
+import { encodeRecording, type SavedRecording } from './recording-file.ts'
+
+export const REPLAY_SPEEDS = [1, 5, 20] as const
+export type ReplaySpeed = (typeof REPLAY_SPEEDS)[number]
+
+/** What the transport bar asks of the Session. */
+export type ReplayCommand =
+  | { do: 'enter' }
+  | { do: 'play' }
+  | { do: 'pause' }
+  | { do: 'speed'; speed: ReplaySpeed }
+  | { do: 'seek'; playhead: number }
+  | { do: 'step'; by: number }
+  | { do: 'live' }
+
+export interface SessionOptions {
+  /** The clock receive times are stamped with; Replay is paced by it (ADR 0013). */
+  now?: () => number
+}
+
+/**
+ * Live events are recorded and applied to the live market state; Replay feeds the Recording
+ * through a second market state with the same code (ADR 0005). The Frame update comes from
+ * whichever is shown, and says which in its clock; live keeps running underneath.
+ */
+export function createSession({ now = Date.now }: SessionOptions = {}) {
+  const live = createMarketState()
+  const recording = createRecording()
+  const received = { messages: 0, events: 0 }
+  let updater = createFrameUpdater()
+  let replay: Replay | null = null
+  let playing = true
+  let speed: ReplaySpeed = 5
+  /** Wall time the Playhead was last moved to, so a pause or a hidden tab adds nothing. */
+  let movedAt = 0
+  let reset = false
+  let sentClock: SessionClock | null = null
+  /** A Recording loaded from a file, replayed instead of this Session's own until Back to live. */
+  let file: (SavedRecording & { name: string }) | null = null
+
+  /** The Recording Replay plays, and the state whose Candles it starts from. */
+  const source = (): { recording: Recording; history: typeof live } =>
+    file ?? { recording, history: live }
+
+  const show = (next: Replay | null) => {
+    replay = next
+    updater = createFrameUpdater()
+    reset = true
+  }
+
+  const seek = (playhead: number) => {
+    const { recording, history } = source()
+    const span = recordingSpan(recording)
+    if (!span) return
+    show(replayFrom(recording, history, Math.min(Math.max(playhead, span.start), span.end)))
+    movedAt = now()
+  }
+
+  const advance = () => {
+    if (!replay) return
+    const { recording } = source()
+    const span = recordingSpan(recording)
+    if (!span) return
+    const t = now()
+    // The Frame that reaches now shows the Recording's end; the next one is live. A loaded file
+    // has no now to reach: it stops at its end.
+    if (playing && replay.playhead >= span.end && !file) return show(null)
+    const moved = playing ? replay.playhead + (t - movedAt) * speed : replay.playhead
+    const playhead = Math.min(moved, span.end)
+    movedAt = t
+    if (file && playing && playhead >= span.end) playing = false
+    // Paused at the start long enough, the window rolls past the Playhead.
+    if (playhead < span.start || !replayInWindow(replay, recording)) return seek(playhead)
+    playTo(replay, recording, playhead)
+  }
+
+  const clock = (): SessionClock | null => {
+    const span = recordingSpan(source().recording)
+    if (!span) return null
+    return {
+      source: replay ? 'replay' : 'live',
+      file: replay ? file?.name : undefined,
+      playing: replay ? playing : true,
+      speed,
+      start: span.start,
+      end: span.end,
+      playhead: replay ? replay.playhead : span.end,
+    }
+  }
+
+  return {
+    receive(event: MarketEvent): void {
+      received.events += 1
+      record(recording, event, live)
+      applyEvent(live, event)
+    },
+    /** Called once per Feed message, before its events arrive through `receive`. */
+    countMessage(): void {
+      received.messages += 1
+    },
+    command(command: ReplayCommand): void {
+      switch (command.do) {
+        case 'enter':
+          playing = true
+          seek(-Infinity)
+          break
+        case 'play':
+          playing = true
+          movedAt = now()
+          if (!replay) seek(-Infinity)
+          break
+        case 'pause':
+          advance()
+          playing = false
+          if (!replay) seek(Infinity)
+          break
+        case 'speed':
+          advance()
+          speed = command.speed
+          break
+        case 'seek':
+          seek(command.playhead)
+          break
+        case 'step':
+          if (replay) seek(replay.playhead + command.by)
+          break
+        case 'live':
+          file = null
+          if (replay) show(null)
+          break
+      }
+    },
+    /** The Recording's window as a file (ADR 0005), with the Candles from before it. */
+    exportRecording(): Promise<Uint8Array> {
+      return encodeRecording(recording, live)
+    },
+    /** Replays a Recording loaded from a file, from its start, until Back to live (ADR 0008). */
+    load(saved: SavedRecording, name: string): void {
+      file = { ...saved, name }
+      playing = true
+      seek(-Infinity)
+    },
+    /** What changed since the last pull, for the tab and Market the view shows. */
+    takeFrameUpdate(wanted?: Wanted): FrameUpdate | null {
+      advance()
+      let update = updater.take(replay ? replay.state : live, received, wanted)
+      received.messages = 0
+      received.events = 0
+      const next = clock()
+      if (next && !sameClock(next, sentClock)) {
+        update ??= { markets: {} }
+        update.clock = next
+        sentClock = next
+      }
+      if (reset) {
+        update ??= { markets: {} }
+        update.reset = true
+        reset = false
+      }
+      return update
+    },
+  }
+}
+
+function sameClock(a: SessionClock, b: SessionClock | null): boolean {
+  return (
+    b !== null &&
+    a.source === b.source &&
+    a.file === b.file &&
+    a.playing === b.playing &&
+    a.speed === b.speed &&
+    a.start === b.start &&
+    a.end === b.end &&
+    a.playhead === b.playhead
+  )
+}
+
+export type Session = ReturnType<typeof createSession>
