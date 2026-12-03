@@ -23,10 +23,6 @@ export class PanelBoundary extends Component<Props, { error: Error | null }> {
     return { error: error instanceof Error ? error : new Error(String(error)) }
   }
 
-  componentDidCatch(error: unknown) {
-    console.warn(`The ${this.props.panel} panel crashed`, error)
-  }
-
   retry = () => {
     mendPanel(this.props.panel)
     this.setState({ error: null })

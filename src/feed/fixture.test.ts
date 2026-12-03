@@ -71,6 +71,28 @@ describe('the fixture Feed', () => {
     expect(f.tradeTimes).toEqual(['2026-12-03T06:48:06.637Z', '2026-12-03T06:48:08.637Z'])
   })
 
+  it('sends the recent-Trades snapshot only at the top of a connection, never on a loop', () => {
+    const timers = fakeTimers()
+    const kinds: string[] = []
+    connectFixture(
+      [
+        '0\t{"channel":"market_trades","sequence_num":0,"events":[{"type":"snapshot","trades":[]}]}',
+        '500\t{"channel":"heartbeats","sequence_num":1,"events":[]}',
+      ].join('\n'),
+      { schedule: timers.schedule, now: timers.now, loop: true },
+    )({
+      open: () => {},
+      message: (text) => {
+        const message = JSON.parse(text)
+        kinds.push(`${message.channel}:${message.sequence_num}`)
+      },
+      close: () => {},
+    })
+    // Loops come 1.5 s apart: the file's 0.5 s plus the 1 s pause.
+    timers.advance(3500)
+    expect(kinds).toEqual(['market_trades:0', 'heartbeats:1', 'heartbeats:2', 'heartbeats:3'])
+  })
+
   it('skips one sequence number, once, at `gapAt` seconds into the fixture', () => {
     const f = play({ loop: true, gapAt: 1 })
     f.open()

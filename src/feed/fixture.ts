@@ -23,9 +23,10 @@ function shiftTime(iso: string, ms: number): string {
 }
 
 interface RawMessage {
+  channel?: string
   sequence_num: number
   timestamp?: string
-  events?: { trades?: { time: string }[]; updates?: { event_time: string }[] }[]
+  events?: { type?: string; trades?: { time: string }[]; updates?: { event_time: string }[] }[]
 }
 
 /** A recorded message as sent `shiftMs` later, numbered `seq` on its connection. */
@@ -60,9 +61,12 @@ export function connectFixture(text: string, options: FixtureOptions): Connect {
     .filter((line) => line.includes('\t'))
     .map((line) => {
       const tab = line.indexOf('\t')
-      return { at: Number(line.slice(0, tab)), message: line.slice(tab + 1), seq: -1 }
+      const message = line.slice(tab + 1)
+      const raw = JSON.parse(message) as RawMessage
+      // Coinbase sends the recent Trades once per connection; a loop must not send them again.
+      const tradeSnapshot = raw.channel === 'market_trades' && raw.events?.[0]?.type === 'snapshot'
+      return { at: Number(line.slice(0, tab)), message, seq: raw.sequence_num, tradeSnapshot }
     })
-  for (const line of lines) line.seq = (JSON.parse(line.message) as RawMessage).sequence_num
   const start = lines[0]?.at ?? 0
   const period = (lines.at(-1)?.at ?? start) - start + LOOP_PAUSE_MS
   const gapAtMs = options.gapAt === undefined ? Infinity : options.gapAt * 1000
@@ -98,6 +102,10 @@ export function connectFixture(text: string, options: FixtureOptions): Connect {
         if (due > elapsed) {
           cancel = schedule(() => play(due), due - elapsed)
           return
+        }
+        if (loop > 0 && line.tradeSnapshot) {
+          next += 1
+          continue
         }
         const fixtureTime = opened - origin! + due
         if (!silenceDone && fixtureTime >= silenceAtMs) {

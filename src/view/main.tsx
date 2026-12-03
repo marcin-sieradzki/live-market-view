@@ -24,7 +24,10 @@ if (feed === 'fixture' || import.meta.env.DEV) {
   Object.assign(window, { __lmv: { breakPanel, crashWorker: loop.crashWorker } })
 }
 
-createRoot(document.getElementById('root')!).render(
+// A panel's error boundary has handled the error and shows it in the panel (ADR 0007).
+const onCaughtError = (error: unknown) => console.warn('A panel crashed and shows an error', error)
+
+createRoot(document.getElementById('root')!, { onCaughtError }).render(
   <StrictMode>
     <App />
   </StrictMode>,

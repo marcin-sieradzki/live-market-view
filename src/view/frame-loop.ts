@@ -104,6 +104,8 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
     }
   }
   let connection: ConnectionState = 'offline'
+  /** Markets whose Book a restarted worker has not yet sent; their first rows are rebuilt ones. */
+  const awaitingRebuild = new Set<MarketId>()
   let pulling = false
   let pulledAt = 0
   let dirty = true
@@ -132,6 +134,9 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
       if (!change) continue
       const painted = markets[market]
       if (change.stale !== undefined) painted.stale = change.stale
+      // The new worker may have rebuilt the Book before the first pull: rows mean a snapshot.
+      else if (change.book && awaitingRebuild.has(market)) painted.stale = false
+      if (change.book) awaitingRebuild.delete(market)
       if (change.increments) painted.increments = change.increments
       if (change.lastPrice !== undefined) painted.lastPrice = change.lastPrice
       for (const trade of change.trades) pushPoint(painted.series, trade.time, trade.price)
@@ -176,7 +181,10 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
     worker.terminate()
     pulling = true
     pulledAt = Infinity
-    for (const market of MARKETS) markets[market].stale = true
+    for (const market of MARKETS) {
+      markets[market].stale = true
+      awaitingRebuild.add(market)
+    }
     resetBookRows()
     if (connection !== 'reconnecting') {
       connection = 'reconnecting'
