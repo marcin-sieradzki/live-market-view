@@ -9,7 +9,7 @@ import { startFeed, type Connect } from './feed/feed.ts'
 import { connectFixture, fixtureExchange, realSchedule } from './feed/fixture.ts'
 import { FALLBACK_INCREMENTS, loadIncrements } from './feed/increments.ts'
 import { COINBASE_URL, connectSocket } from './feed/socket.ts'
-import type { FromWorker, StressSettings, ToWorker } from './session/protocol.ts'
+import type { FromWorker, StressSettings, ToWorker, WorkerCrash } from './session/protocol.ts'
 import { decodeRecording } from './session/recording-file.ts'
 import { createSession } from './session/session.ts'
 
@@ -162,19 +162,50 @@ async function load(data: ToWorker & { type: 'load' }) {
 
 self.onmessage = (message: MessageEvent<ToWorker>) => {
   const data = message.data
-  if (data.type === 'start') void start(data)
-  else if (data.type === 'replay') session.command(data.command)
-  else if (data.type === 'export') void exportRecording()
-  else if (data.type === 'load') void load(data)
-  else if (data.type === 'pull') {
-    stress?.wanted(data.wanted)
-    const update = session.takeFrameUpdate(data.wanted)
-    post({ type: 'update', update })
-  } else if (data.type !== 'crash') onStressMessage(data)
-  else if (feed.feed === 'fixture') {
-    if (data.how === 'throw') throw new Error('Worker crash requested by a test')
-    for (;;) {
-      // A hang: this worker never answers again, and the main thread restarts it.
+  switch (data.type) {
+    case 'start':
+      void start(data)
+      break
+    case 'replay':
+      session.command(data.command)
+      break
+    case 'export':
+      void exportRecording()
+      break
+    case 'load':
+      void load(data)
+      break
+    case 'pull': {
+      stress?.wanted(data.wanted)
+      const update = session.takeFrameUpdate(data.wanted)
+      post({ type: 'update', update })
+      break
     }
+    case 'crash':
+      crash(data.how)
+      break
+    case 'stress':
+    case 'wanted':
+    case 'stress-connect':
+    case 'stress-disconnect':
+    case 'events':
+      onStressMessage(data)
+      break
+    default: {
+      const unhandled: never = data
+      throw new Error(`Unknown message to the worker: ${JSON.stringify(unhandled)}`)
+    }
+  }
+}
+
+/** Makes the worker fail for Playwright's recovery check; honoured with the fixture Feed only. */
+function crash(how: WorkerCrash): void {
+  if (feed.feed !== 'fixture') {
+    // Ignored on purpose: a live or Stress session must never be crashed from outside.
+    return
+  }
+  if (how === 'throw') throw new Error('Worker crash requested by a test')
+  for (;;) {
+    // A hang: this worker never answers again, and the main thread restarts it.
   }
 }
