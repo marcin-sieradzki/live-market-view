@@ -54,7 +54,8 @@ function isPosition(value: unknown): boolean {
     (value.leverage as number) >= 1 &&
     isPrice(value.takeProfit) &&
     isPrice(value.stopLoss) &&
-    (value.fees === undefined || isSafeInteger(value.fees))
+    (value.fees === undefined || isSafeInteger(value.fees)) &&
+    (value.openedAt === undefined || isSafeInteger(value.openedAt))
   )
 }
 

@@ -225,4 +225,40 @@ describe('catching up the time the tab was closed (ADR 0017)', () => {
     ])
     expect(events).toMatchObject([{ reason: 'stop-loss', price: 9500, at: SAVED + 2 * MINUTE }])
   })
+
+  it('uses the Candle the save fell in, as the price may have reached a trigger after the save', () => {
+    const account = long({ stopLoss: 9500 })
+    const since = SAVED + 30_000
+    const events = catchUp(
+      account,
+      { 'BTC-USD': { increments: INCREMENTS, candles: [candle(0, 10000, 10000, 9400, 9600)] } },
+      since,
+    )
+    expect(events).toMatchObject([{ reason: 'stop-loss', price: 9500, at: SAVED }])
+  })
+
+  it('fills no Order from a Candle that started before it was placed', () => {
+    const account = createPaperAccount()
+    const limit = { market: 'BTC-USD', side: 'buy', price: 9900, size: { units: BTC } } as const
+    // Placed in the minute of the save: that minute's low may have come before it.
+    placeLimitOrder(account, book(), limit, SAVED + 20_000)
+    const history = (candles: Candle[]) => ({ 'BTC-USD': { increments: INCREMENTS, candles } })
+    expect(
+      catchUp(account, history([candle(0, 10000, 10000, 9800, 9950)]), SAVED + 30_000),
+    ).toEqual([])
+    expect(
+      catchUp(account, history([candle(1, 10000, 10000, 9800, 9950)]), SAVED + 30_000),
+    ).toMatchObject([{ reason: 'limit', price: 9900 }])
+  })
+
+  it('closes no Position from a Candle that started before it opened', () => {
+    const account = createPaperAccount()
+    const order = { market: 'BTC-USD', side: 'buy', size: { units: BTC }, stopLoss: 9500 } as const
+    // Opened live after an earlier catch-up stopped short; the next one goes over that time again.
+    placeMarketOrder(account, book(), order, SAVED + 5 * MINUTE)
+    expect(caughtUp(account, [candle(1, 10000, 10000, 9400, 9600)])).toEqual([])
+    expect(caughtUp(account, [candle(6, 10000, 10000, 9400, 9600)])).toMatchObject([
+      { reason: 'stop-loss', price: 9500 },
+    ])
+  })
 })

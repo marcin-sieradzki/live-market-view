@@ -9,6 +9,8 @@ import {
   type RestingOrder,
 } from './paper-account.ts'
 
+const MINUTE = 60_000
+
 /** One Market's 1-minute Candles since the save, oldest first, and its increments. */
 export interface CandleHistory {
   increments: Increments
@@ -30,7 +32,9 @@ interface Trigger {
 
 /**
  * Catches the Paper account up on the time the tab was closed (ADR 0017), from each Market's
- * 1-minute Candles that started at or after the save. A Candle's price is taken to move from the
+ * 1-minute Candles from the one the save fell in. That Candle's whole range is used, though only
+ * the part after the save is unknown: a Position's exits it reached before the save would have
+ * closed it live, and an Order placed or Position opened during it is left to the next Candle. A Candle's price is taken to move from the
  * last close to its open, then open, low, high, close when it closed up, and open, high, low,
  * close when it closed down. Along that path a Stop-loss,
  * Take-profit, liquidation price or resting limit price is filled at its own price where the path
@@ -49,7 +53,8 @@ export function catchUp(
   ][]) {
     let from: number | null = null
     for (const candle of candles) {
-      if (candle.start < since) continue
+      // The Candle the save fell in counts: the price may have reached a trigger after the save.
+      if (candle.start + MINUTE <= since) continue
       steps.push({ market, increments, candle, from: from ?? candle.open })
       from = candle.close
     }
@@ -101,8 +106,11 @@ function nextTrigger(
   // Reached by a move down to `to` (at or below `price`), or up to it (at or above).
   const reached = (price: number, goingDown: boolean) =>
     down === goingDown && (down ? to <= price : to >= price)
+  // A Candle acts only on what was there when it started: what was opened or placed during it
+  // (the save's own minute, or live after an earlier catch-up stopped short) may have come after
+  // its low or high.
   const position = account.positions[market]
-  if (position) {
+  if (position && (position.openedAt ?? 0) <= candle.start) {
     const long = position.side === 'long'
     const close = (reason: Closed['reason'], price: number) => () =>
       closeAt(account, market, reason, price, increments, candle.start)
@@ -119,7 +127,7 @@ function nextTrigger(
       triggers.push({ price: tp, rank: 2, fire: close('take-profit', tp) })
   }
   for (const order of account.orders) {
-    if (order.market !== market || stuck.has(order)) continue
+    if (order.market !== market || stuck.has(order) || order.placedAt > candle.start) continue
     const buy = order.side === 'buy'
     // Strictly through: a buy fills on a price below its own, a sell above.
     if (down !== buy || (buy ? to >= order.price : to <= order.price)) continue

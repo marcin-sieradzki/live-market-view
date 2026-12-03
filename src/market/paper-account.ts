@@ -49,6 +49,8 @@ export interface Position {
   stopLoss: number | null
   /** Fees paid opening the size still held, charged to the trade when it closes. */
   fees?: number
+  /** Wall time it opened, ms since the epoch: catch-up acts on it only from the next Candle. */
+  openedAt?: number
 }
 
 /** Why a Position, or part of one, closed: `manual` is a close or an Order on the other side. */
@@ -568,6 +570,7 @@ function settle(
           takeProfit: null,
           stopLoss: null,
           fees: fee - closeFee,
+          openedAt: at,
         }
     if (order.takeProfit != null) next.takeProfit = order.takeProfit
     if (order.stopLoss != null) next.stopLoss = order.stopLoss
