@@ -23,7 +23,7 @@ The ticket column on the right trades a Paper account: $10,000 of pretend USD, o
 
 **Saved and caught up.** The worker keeps the account in IndexedDB, written after every change and at least once a minute while anything is open; without storage (some private windows) it runs in memory and says so. When you come back, the time the tab was closed is caught up from the Exchange API's 1-minute Candles before the account goes live, and one toast says what happened while you were away. Reset puts it back to $10,000 with nothing open.
 
-**Live only.** In Replay and Stress mode the ticket is off; live Positions keep being checked underneath, and during Replay Close, Cancel, Take-profit and Stop-loss edits and Reset still work. Fills, Take-profits, Stop-losses and Liquidations show as toasts and are announced politely, without prices ([ADR 0014](docs/adr/0014-prices-are-never-announced-automatically.md)). B and S focus the ticket on Buy or Sell, Enter in the size field places the Order and Esc leaves the ticket; no single key trades.
+**Live only.** In Replay and Stress mode the ticket is off; live Positions keep being checked underneath, and during Replay Close, Cancel, Take-profit and Stop-loss edits and Reset still work. Fills, Take-profits, Stop-losses and Liquidations show as toasts and are announced politely, without prices ([ADR 0014](docs/adr/0014-prices-are-never-announced-automatically.md)). B and S focus the ticket on Buy or Sell, Enter in any ticket field places the Order and Esc leaves the ticket; no single key trades.
 
 ### Where the simulation knows less than an exchange
 
@@ -34,6 +34,7 @@ The ticket column on the right trades a Paper account: $10,000 of pretend USD, o
 - **Stale Books pause everything.** A Stop-loss the price crossed while a Book was Stale fills on the first Trade that reaches it after the rebuild, against that Book, so it can fill worse than a real stop would.
 - **Catch-up knows only 1-minute Candles.** The order of the low and the high inside a minute is guessed, everything crossed fills at exactly its own price with no slippage, and when one Candle crossed both a Take-profit and a Stop-loss (or the liquidation price), the loss counts.
 - **Catch-up reaches 10 days.** Past ten days from the last save the account is not caught up; it carries on from the live price.
+- **Catch-up retries what it could not fetch.** When the Exchange does not give every Candle, the account is told so once and the next load fetches the missing time again.
 - **One browser.** The account lives in this browser's storage; another browser or device starts its own.
 
 ## How it works
@@ -375,4 +376,4 @@ From one short pass in a sandbox (4x throttled, software rendering, 3 s a row), 
 
 `npm run build && npm run budget`: 147.0 KB gzipped of the 150 KB budget (the app 137.1 KB, the worker 9.9 KB). Stress mode loads only with `?stress=1`, in its own chunks that the budget lists but does not count: 4.6 KB (the Stress bar 1.2 KB, the main-thread parser 1.4 KB, the Stress player in the worker 2.0 KB). Stress mode added 0.9 KB to the app (the switches the frame loop reads) and 0.6 KB to the worker (routing its messages).
 
-Paper trading (2026-12-03): the first load is 149.8 KB (the app 138.8 KB, the worker 11.0 KB). The trading code loads after the first live Frame or Order, in chunks that share a 25 KB cap of their own: 23.7 KB (the view's trading UI 17.0 KB, the Paper account in the worker 6.3 KB, the catch-up Candle fetcher 0.4 KB). The phone's ticket sheet is a native `<dialog>` because ui-sdk's Drawer or Dialog would not fit in that cap.
+Paper trading (2026-12-03, after its code review): the first load is 149.9 KB (the app 138.8 KB, the worker 11.1 KB). The trading code loads after the first live Frame or Order, in chunks that share a 25 KB cap of their own: 24.9 KB (the view's trading UI 17.3 KB, the Paper account in the worker 7.2 KB, the catch-up Candle fetcher 0.4 KB). The phone's ticket sheet is a native `<dialog>` because ui-sdk's Drawer or Dialog would not fit in that cap.

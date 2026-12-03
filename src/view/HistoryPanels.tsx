@@ -28,7 +28,9 @@ export function HistoryTable() {
   return (
     <div ref={attachAccount} className="fit-rows">
       <table className="font-number w-full border-collapse text-[12px] tabular-nums">
-        <caption className="sr-only">Closed trades, newest first</caption>
+        <caption className="caption-bottom px-3 py-2 text-left text-[11.5px] text-mut">
+          The last {HISTORY_LENGTH} closed trades, newest first; the Stats count every one.
+        </caption>
         <thead>
           <tr>
             <th scope="col" className={cn(HEAD, 'text-left')}>
@@ -58,7 +60,8 @@ export function HistoryTable() {
         </tbody>
       </table>
       <p data-account="no-history" className="m-0 max-w-[60ch] px-3 py-4 text-[13px] text-mut">
-        No closed trades yet. Closing a Position, or part of one, adds it here.
+        No closed trades yet. Closing a Position, or part of one, adds it here; the last{' '}
+        {HISTORY_LENGTH} are kept.
       </p>
     </div>
   )
