@@ -1,4 +1,10 @@
-import type { ExitsResult, OrderResult, PaperCommand, PaperResult } from '../session/protocol.ts'
+import type {
+  ExitsResult,
+  OrderResult,
+  PaperCommand,
+  PaperResult,
+  Ticket,
+} from '../session/protocol.ts'
 import { trading } from './trading-bridge.ts'
 
 let nextId = 1
@@ -33,4 +39,9 @@ export function settlePaper(id: number, result: PaperResult): void {
 /** Back to $10,000 with nothing open; the next Frame update shows it (ADR 0017). */
 export function resetPaper(): void {
   trading.post?.({ type: 'paper-reset' })
+}
+
+/** What the ticket has typed, for the worker to estimate in every Frame update; null to stop. */
+export function sendTicket(ticket: Ticket | null): void {
+  trading.post?.({ type: 'paper-ticket', ticket })
 }
