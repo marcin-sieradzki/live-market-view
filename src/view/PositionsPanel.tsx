@@ -39,6 +39,14 @@ function PositionRow({
     <tr data-position={market} hidden className="h-8 shadow-[inset_0_1px_0_var(--hair)]">
       <th scope="row" className={cn(CELL, 'text-left font-semibold')}>
         {market}
+        <span
+          data-part="paused"
+          hidden
+          title="The Book is Stale: no Fill, Take-profit, Stop-loss or Liquidation until it is rebuilt."
+          className="ms-1.5 rounded-[6px] bg-raise px-1.5 py-px text-[11px] font-medium text-warn shadow-[inset_0_0_0_1px_var(--hair)]"
+        >
+          prices paused
+        </span>
       </th>
       <td className={CELL}>
         <span data-part="side" className={SIGNED} />{' '}

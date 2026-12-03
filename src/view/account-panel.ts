@@ -175,6 +175,9 @@ function paintPosition(row: HTMLElement, position: PositionValue | undefined): v
   write(part('liquidation'), price(position.liquidation))
   write(part('tp'), price(position.takeProfit))
   write(part('sl'), price(position.stopLoss))
+  const paused = part('paused')
+  if (paused instanceof HTMLElement && paused.hidden !== !position.paused)
+    paused.hidden = !position.paused
 }
 
 const placedFormat = new Intl.DateTimeFormat('en-GB', {

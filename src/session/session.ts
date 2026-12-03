@@ -37,6 +37,9 @@ import { encodeRecording, type SavedRecording } from './recording-file.ts'
 export const REPLAY_SPEEDS = [1, 5, 20] as const
 export type ReplaySpeed = (typeof REPLAY_SPEEDS)[number]
 
+/** Why the ticket is off during Replay (ADR 0017). */
+export const REPLAY_REFUSAL = 'Trading is off during Replay: go Back to live to trade.'
+
 /** What the transport bar asks of the Session. */
 export type ReplayCommand =
   | { do: 'enter' }
@@ -210,6 +213,9 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
     /** An Order or a close, filled against the live Book whatever the view shows. */
     trade(command: PaperCommand): PaperResult {
       if (!paper) return { filled: false, reason: 'The Paper account is still loading.' }
+      // Replay shows the past, so a new Order would be placed blind; Positions stay live.
+      if (replay && (command.do === 'order' || command.do === 'limit'))
+        return { filled: false, reason: REPLAY_REFUSAL }
       return command.do === 'exits' ? paper.exits(command, live) : paper.trade(command, live)
     },
     /** The ticket's inputs, estimated against the live Book in each Frame update (ADR 0017). */
