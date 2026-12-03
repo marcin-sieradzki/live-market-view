@@ -1,6 +1,6 @@
 import type { Candle } from '../feed/events.ts'
 
-interface Building extends Candle {
+export interface Building extends Candle {
   /** Exchange times of the Trades that set `open` and `close` (ADR 0013). */
   openTime: number
   closeTime: number
@@ -177,4 +177,30 @@ export function earliestEditSince(series: CandleSeries, seen: number): number {
     earliest = Math.min(earliest, series.editLog[i % EDITS_KEPT]!)
   }
   return earliest
+}
+
+/** A copy of the newest Candle, as built so far, or null when there is none. */
+export function newestCandle(series: CandleSeries): Building | null {
+  return series.count > 0 ? { ...at(series, series.count - 1) } : null
+}
+
+/** Puts a copy of a Candle in, replacing one with the same start. */
+export function putCandle(series: CandleSeries, candle: Building): void {
+  const index = lowerBound(series, candle.start)
+  const copy = { ...candle }
+  if (index < series.count && at(series, index).start === candle.start) {
+    series.items[(series.head + index) % series.capacity] = copy
+    changed(series, index, candle.start)
+  } else {
+    changed(series, insertAt(series, index, copy), candle.start)
+  }
+}
+
+/** Copies every Candle of `from` that starts before `before` into `to`. */
+export function copyCandlesBefore(from: CandleSeries, to: CandleSeries, before: number): void {
+  for (let i = 0; i < from.count; i += 1) {
+    const candle = at(from, i)
+    if (candle.start >= before) break
+    putCandle(to, candle)
+  }
 }

@@ -24,3 +24,131 @@ describe('the Session’s stats in the Frame update', () => {
     expect(session.takeFrameUpdate()?.stats).toEqual({ messages: 1, events: 0 })
   })
 })
+
+const T0 = 1_796_280_480_000
+
+function tradeAt(receivedAt: number, price: number): MarketEvent {
+  return {
+    kind: 'trade',
+    seq: receivedAt,
+    receivedAt,
+    market: 'BTC-USD',
+    tradeId: '',
+    price,
+    size: 1,
+    side: 'buy',
+    time: receivedAt - 30,
+  }
+}
+
+/** A Session that received one BTC-USD Trade a second for `seconds`, priced 1000 + its second. */
+function sessionWithTrades(seconds: number) {
+  let now = T0
+  const session = createSession({ now: () => now })
+  for (let s = 0; s <= seconds; s += 1) session.receive(tradeAt(T0 + s * 1000, 1000 + s))
+  now = T0 + seconds * 1000
+  session.takeFrameUpdate()
+  return {
+    session,
+    at: (ms: number) => {
+      now = T0 + ms
+    },
+  }
+}
+
+describe('Replay through the Session', () => {
+  it('starts at the Recording’s start, playing, and shows the state there', () => {
+    const { session } = sessionWithTrades(60)
+    session.command({ do: 'enter' })
+    const update = session.takeFrameUpdate()
+    expect(update?.reset).toBe(true)
+    expect(update?.clock).toEqual({
+      source: 'replay',
+      playing: true,
+      speed: 5,
+      start: T0,
+      end: T0 + 60_000,
+      playhead: T0,
+    })
+    expect(update?.markets['BTC-USD']?.lastPrice).toBe(1000)
+  })
+
+  it('moves the Playhead by the time passed times the speed, paced by receive time', () => {
+    const { session, at } = sessionWithTrades(60)
+    session.command({ do: 'enter' })
+    session.takeFrameUpdate()
+    at(61_000)
+    let update = session.takeFrameUpdate()
+    expect(update?.clock?.playhead).toBe(T0 + 5_000)
+    expect(update?.markets['BTC-USD']?.lastPrice).toBe(1005)
+    session.command({ do: 'speed', speed: 20 })
+    at(62_000)
+    update = session.takeFrameUpdate()
+    expect(update?.clock?.playhead).toBe(T0 + 25_000)
+    expect(update?.markets['BTC-USD']?.lastPrice).toBe(1025)
+  })
+
+  it('holds the Playhead while paused, and goes on from there when played', () => {
+    const { session, at } = sessionWithTrades(60)
+    session.command({ do: 'enter' })
+    session.command({ do: 'pause' })
+    session.takeFrameUpdate()
+    at(70_000)
+    expect(session.takeFrameUpdate()).toBeNull()
+    session.command({ do: 'play' })
+    at(71_000)
+    expect(session.takeFrameUpdate()?.clock).toMatchObject({ playing: true, playhead: T0 + 5_000 })
+  })
+
+  it('seeks, and steps 10 s either way within the Recording', () => {
+    const { session } = sessionWithTrades(60)
+    session.command({ do: 'enter' })
+    session.command({ do: 'pause' })
+    session.command({ do: 'seek', playhead: T0 + 30_500 })
+    let update = session.takeFrameUpdate()
+    expect(update?.reset).toBe(true)
+    expect(update?.clock?.playhead).toBe(T0 + 30_500)
+    expect(update?.markets['BTC-USD']?.lastPrice).toBe(1030)
+    session.command({ do: 'step', by: -10_000 })
+    update = session.takeFrameUpdate()
+    expect(update?.markets['BTC-USD']?.lastPrice).toBe(1020)
+    session.command({ do: 'step', by: -40_000 })
+    expect(session.takeFrameUpdate()?.clock?.playhead).toBe(T0)
+  })
+
+  it('keeps recording live events during Replay, and Back to live shows them', () => {
+    const { session, at } = sessionWithTrades(60)
+    session.command({ do: 'enter' })
+    session.command({ do: 'pause' })
+    session.takeFrameUpdate()
+    session.receive(tradeAt(T0 + 61_000, 2000))
+    at(61_000)
+    expect(session.takeFrameUpdate()?.clock).toMatchObject({ source: 'replay', end: T0 + 61_000 })
+    session.command({ do: 'live' })
+    const update = session.takeFrameUpdate()
+    expect(update?.reset).toBe(true)
+    expect(update?.clock).toMatchObject({ source: 'live', playhead: T0 + 61_000 })
+    expect(update?.markets['BTC-USD']?.lastPrice).toBe(2000)
+  })
+
+  it('goes back to live when the Playhead reaches now', () => {
+    const { session, at } = sessionWithTrades(60)
+    session.command({ do: 'enter' })
+    session.command({ do: 'speed', speed: 20 })
+    session.takeFrameUpdate()
+    at(64_000)
+    const update = session.takeFrameUpdate()
+    expect(update?.reset).toBe(true)
+    expect(update?.clock?.source).toBe('live')
+  })
+
+  it('keeps counting the live Feed’s messages for the status bar during Replay', () => {
+    const { session } = sessionWithTrades(10)
+    session.command({ do: 'enter' })
+    session.command({ do: 'pause' })
+    session.takeFrameUpdate()
+    session.countMessage()
+    session.receive(tradeAt(T0 + 11_000, 5))
+    expect(session.takeFrameUpdate()?.stats).toEqual({ messages: 1, events: 1 })
+  })
+})

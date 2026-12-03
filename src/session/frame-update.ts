@@ -52,12 +52,33 @@ export interface FrameStats {
   events: number
 }
 
+/** Which market state the view is shown, and where the Recording and the Playhead are (ADR 0013). */
+export interface SessionClock {
+  source: 'live' | 'replay'
+  /** False only while Replay is paused. */
+  playing: boolean
+  /** Replay's speed: 1, 5 or 20. */
+  speed: number
+  /** Receive times the Recording covers, ms since the epoch; at most 5 minutes apart (ADR 0005). */
+  start: number
+  end: number
+  /** The moment shown: `end` while live. */
+  playhead: number
+}
+
 /** What changed since the last Frame update; the worker sends this and nothing else (ADR 0010). */
 export interface FrameUpdate {
   connection?: ConnectionState
   markets: Partial<Record<MarketId, MarketChange>>
   /** Absent when nothing was received since the last Frame update. */
   stats?: FrameStats
+  /** Present when it changed since the last Frame update. */
+  clock?: SessionClock
+  /**
+   * The view must drop all it kept (Candles, Book rows, last price) before applying this update:
+   * the source changed or Replay seeked, and this update starts the new state from scratch.
+   */
+  reset?: true
 }
 
 interface Sent {

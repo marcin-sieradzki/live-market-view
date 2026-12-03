@@ -56,5 +56,6 @@ async function start(feed: FeedChoice) {
 self.onmessage = (message: MessageEvent<ToWorker>) => {
   const data = message.data
   if (data.type === 'start') void start(data.feed)
+  else if (data.type === 'replay') session.command(data.command)
   else self.postMessage({ type: 'update', update: session.takeFrameUpdate() } satisfies FromWorker)
 }

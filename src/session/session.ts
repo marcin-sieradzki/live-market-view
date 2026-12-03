@@ -1,30 +1,162 @@
 import { applyEvent, createMarketState, type MarketEvent } from '../market/market-state.ts'
-import { createFrameUpdater, type FrameUpdate } from './frame-update.ts'
+import { createFrameUpdater, type FrameUpdate, type SessionClock } from './frame-update.ts'
+import {
+  createRecording,
+  playTo,
+  record,
+  recordingSpan,
+  replayFrom,
+  replayInWindow,
+  type Replay,
+} from './recording.ts'
+
+export const REPLAY_SPEEDS = [1, 5, 20] as const
+export type ReplaySpeed = (typeof REPLAY_SPEEDS)[number]
+
+/** What the transport bar asks of the Session. */
+export type ReplayCommand =
+  | { do: 'enter' }
+  | { do: 'play' }
+  | { do: 'pause' }
+  | { do: 'speed'; speed: ReplaySpeed }
+  | { do: 'seek'; playhead: number }
+  | { do: 'step'; by: number }
+  | { do: 'live' }
+
+export interface SessionOptions {
+  /** The clock receive times are stamped with; Replay is paced by it (ADR 0013). */
+  now?: () => number
+}
 
 /**
- * Live events pass through the Session into market state. Recording and Replay join here later
- * (ADR 0005); live and Replay will differ only in where the events come from.
+ * Live events are recorded and applied to the live market state; Replay feeds the Recording
+ * through a second market state with the same code (ADR 0005). The Frame update comes from
+ * whichever is shown, and says which in its clock; live keeps running underneath.
  */
-export function createSession() {
-  const state = createMarketState()
-  const updater = createFrameUpdater()
+export function createSession({ now = Date.now }: SessionOptions = {}) {
+  const live = createMarketState()
+  const recording = createRecording()
   const received = { messages: 0, events: 0 }
+  let updater = createFrameUpdater()
+  let replay: Replay | null = null
+  let playing = true
+  let speed: ReplaySpeed = 5
+  /** Wall time the Playhead was last moved to, so a pause or a hidden tab adds nothing. */
+  let movedAt = 0
+  let reset = false
+  let sentClock: SessionClock | null = null
+
+  const show = (next: Replay | null) => {
+    replay = next
+    updater = createFrameUpdater()
+    reset = true
+  }
+
+  const seek = (playhead: number) => {
+    const span = recordingSpan(recording)
+    if (!span) return
+    show(replayFrom(recording, live, Math.min(Math.max(playhead, span.start), span.end)))
+    movedAt = now()
+  }
+
+  const advance = () => {
+    if (!replay) return
+    const span = recordingSpan(recording)
+    if (!span) return
+    const t = now()
+    const playhead = playing ? replay.playhead + (t - movedAt) * speed : replay.playhead
+    movedAt = t
+    if (playing && playhead >= span.end) return show(null)
+    // Paused at the start long enough, the window rolls past the Playhead.
+    if (playhead < span.start || !replayInWindow(replay, recording)) return seek(playhead)
+    playTo(replay, recording, playhead)
+  }
+
+  const clock = (): SessionClock | null => {
+    const span = recordingSpan(recording)
+    if (!span) return null
+    return {
+      source: replay ? 'replay' : 'live',
+      playing: replay ? playing : true,
+      speed,
+      start: span.start,
+      end: span.end,
+      playhead: replay ? replay.playhead : span.end,
+    }
+  }
+
   return {
     receive(event: MarketEvent): void {
       received.events += 1
-      applyEvent(state, event)
+      record(recording, event, live)
+      applyEvent(live, event)
     },
     /** Called once per Feed message, before its events arrive through `receive`. */
     countMessage(): void {
       received.messages += 1
     },
+    command(command: ReplayCommand): void {
+      switch (command.do) {
+        case 'enter':
+          playing = true
+          seek(-Infinity)
+          break
+        case 'play':
+          playing = true
+          movedAt = now()
+          if (!replay) seek(-Infinity)
+          break
+        case 'pause':
+          advance()
+          playing = false
+          if (!replay) seek(Infinity)
+          break
+        case 'speed':
+          advance()
+          speed = command.speed
+          break
+        case 'seek':
+          seek(command.playhead)
+          break
+        case 'step':
+          if (replay) seek(replay.playhead + command.by)
+          break
+        case 'live':
+          if (replay) show(null)
+          break
+      }
+    },
     takeFrameUpdate(): FrameUpdate | null {
-      const update = updater.take(state, received)
+      advance()
+      let update = updater.take(replay ? replay.state : live, received)
       received.messages = 0
       received.events = 0
+      const next = clock()
+      if (next && !sameClock(next, sentClock)) {
+        update ??= { markets: {} }
+        update.clock = next
+        sentClock = next
+      }
+      if (reset) {
+        update ??= { markets: {} }
+        update.reset = true
+        reset = false
+      }
       return update
     },
   }
+}
+
+function sameClock(a: SessionClock, b: SessionClock | null): boolean {
+  return (
+    b !== null &&
+    a.source === b.source &&
+    a.playing === b.playing &&
+    a.speed === b.speed &&
+    a.start === b.start &&
+    a.end === b.end &&
+    a.playhead === b.playhead
+  )
 }
 
 export type Session = ReturnType<typeof createSession>
