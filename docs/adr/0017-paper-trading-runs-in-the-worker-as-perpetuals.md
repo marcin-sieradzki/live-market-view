@@ -4,7 +4,7 @@ The Paper account trades like a perpetual-futures venue (Kraken Pro, Hyperliquid
 
 Fills are as honest as the data allows: a market Order walks the live Book Level by Level, so size costs slippage; a limit Order fills only when a real Trade prints through its price, since a resting order would wait in the queue at that price; our Orders never change the real Book. While a Market is Stale, new market Orders are refused and Fills, Take-profits, Stop-losses and Liquidations pause until the Book is rebuilt (ADR 0007).
 
-The Paper account is a pure module in the worker beside market state (ADR 0009's market layer), applied to every market event, so a Stop-loss or Liquidation is checked on every price, not once per Frame; the view gets the account in the Frame update and sends Orders as commands (ADR 0010). It trades on the live Feed only: in Replay and Stress mode the controls are off, and live Positions keep being checked in the background. The account is kept in the browser across reloads, with a Reset to $10,000.
+The Paper account is a pure module in the worker beside market state (ADR 0009's market layer), applied to every market event, so a Stop-loss or Liquidation is checked on every price, not once per Frame; the view gets the account in the Frame update and sends Orders as commands (ADR 0010). It trades on the live Feed only: in Replay and Stress mode the ticket is off, and live Positions keep being checked in the background. The account is kept in the browser across reloads, with a Reset to $10,000.
 
 ## Rules (Marcin, 2026-12-03, round 2)
 
@@ -21,3 +21,17 @@ The Paper account is a pure module in the worker beside market state (ADR 0009's
 Direction T2 on the design canvas (Marcin, 2026-12-03): an always-visible ticket column on the right with the Paper account at its top, and a Positions / Orders / History / Stats panel under the chart, which gets narrower. T1 (ticket as a side-panel tab) hid the Book while trading; T3 (ticket under a shortened Book) left too few Levels to see what a market Order would walk.
 
 On a phone (below 768 px) the ticket is a full-width sheet opened from Buy and Sell buttons fixed above the status bar, and the Positions panel stacks under the chart. Keyboard: B and S focus the ticket on Buy or Sell, Enter in the size field places the Order, Esc leaves the ticket; there is no one-key trading.
+
+## As built (2026-12-03)
+
+Settled while building it (spec #17, tickets #19–#28):
+
+- Leverage is fixed per Position: an Order that adds to one keeps its leverage, and one that flips it opens the new Position at the Order's own leverage (#19).
+- A Liquidation the Book is too thin to fill waits and is tried again on the next Book change; a Take-profit or Stop-loss that can't fill waits for the next Trade (#19).
+- At most 20 limit Orders rest at once. A resting Order sets its Margin and maker fee aside from the balance until it fills or is cancelled. A limit Order may carry a Take-profit and Stop-loss, which go on the Position it opens or adds to, and are dropped when it only reduces one (#20).
+- A Take-profit or Stop-loss a Trade reaches while the Book is Stale stays armed: it fires on the next Trade that reaches it after the Book is rebuilt, against that Book (#21).
+- In Replay the ticket is off and says why; Close, Cancel, Take-profit and Stop-loss edits and Reset stay available, since they act on live Positions. In Stress mode the Paper account does not load (#24).
+- The saved account carries a version. It changes only when a field changes meaning; a field added later needs no new version, since an older save gets it from a fresh account. A save that can't be read starts again at $10,000 (#25).
+- The account is saved after every change, and at least once a minute while anything is open, so the save time says when the tab last watched it (#26).
+- Catch-up walks each 1-minute Candle's price from the last close to its open, then to its low and high (low first when it closed up, high first when it closed down), then to its close; each Stop-loss, Take-profit, liquidation price or resting limit price along that path fills at its own price, a limit only when the path goes strictly through it. When one Candle crosses a Take-profit and a Stop-loss or a liquidation price, the loss counts. Catch-up reads at most 48 pages of 300 Candles a Market, ten days from the save; what lies past that is not caught up (#26).
+- The Paper account and its UI load in their own chunks, after the first live Frame or Order, so the first load stays within ADR 0015's 150 KB; the trading chunks share a 25 KB gzipped cap of their own (`npm run budget`).

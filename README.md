@@ -6,8 +6,35 @@ A live crypto market view, built to measure and show rendering performance in a 
 - a live order book that updates many times a second, batched per animation frame;
 - replay: record a session, then play it back at 1x, 5x and 20x with a scrubber;
 - a performance panel with FPS, frame time and messages per second.
+- a Paper account: $10,000 of pretend USD to trade against the live Book, with leverage, Take-profit, Stop-loss and Liquidation.
 
 Data comes from Coinbase Advanced Trade's public WebSocket (no account needed). Dark and light themes, WCAG 2.2 AA.
+
+## Paper trading
+
+The ticket column on the right trades a Paper account: $10,000 of pretend USD, on BTC-USD and ETH-USD, against the live Market. It works like a perpetual-futures screen ([ADR 0017](docs/adr/0017-paper-trading-runs-in-the-worker-as-perpetuals.md)):
+
+- **Orders.** A market Order fills at once. A limit Order rests until a Trade goes through its price or it is cancelled; one that already crosses the Book fills at once, as a market Order would. Size is typed in USD or in BTC/ETH and rounded to Coinbase's increments; under $10 is refused. At most 20 Orders rest at once, each with its Margin and fee set aside.
+- **Positions.** One per Market, long or short: an Order on the other side reduces it, and a large enough one flips it. Leverage is 1x to 10x and stays with the Position. Margin is isolated: each Position's is set aside on its own, so one Liquidation cannot reach the rest of the balance.
+- **Take-profit and Stop-loss** go on an Order or an open Position. They trigger on Trades, as a real stop does, and close by walking the Book.
+- **Liquidation** comes when a Position's Margin left falls below 0.5% of its size at the Mid price. It closes like a market Order, and what is left of the Margin returns to the balance.
+
+**How a Fill is worked out.** A market Order walks the live Book Level by Level, so size costs slippage; the ticket shows the Fill price, slippage, fee, Margin and liquidation price before you place it. A limit Order fills whole at its own price when a real Trade prints strictly through it: a Trade at its price is not enough, since an order there would still be waiting in the queue. Fees are 0.05% when taking from the Book and 0.02% when a resting limit Order fills. P&L is valued at the Mid price. While a Book is Stale, Orders on it are refused and nothing fills, triggers or liquidates until it is rebuilt.
+
+**Saved and caught up.** The worker keeps the account in IndexedDB, written after every change and at least once a minute while anything is open; without storage (some private windows) it runs in memory and says so. When you come back, the time the tab was closed is caught up from the Exchange API's 1-minute Candles before the account goes live, and one toast says what happened while you were away. Reset puts it back to $10,000 with nothing open.
+
+**Live only.** In Replay and Stress mode the ticket is off; live Positions keep being checked underneath, and during Replay Close, Cancel, Take-profit and Stop-loss edits and Reset still work. Fills, Take-profits, Stop-losses and Liquidations show as toasts and are announced politely, without prices ([ADR 0014](docs/adr/0014-prices-are-never-announced-automatically.md)). B and S focus the ticket on Buy or Sell, Enter in the size field places the Order and Esc leaves the ticket; no single key trades.
+
+### Where the simulation knows less than an exchange
+
+- **No queue position.** A limit Order never fills on a Trade at its own price, however long it has waited, and fills whole on the first Trade through it, however small that Trade.
+- **Our Orders don't move the Book.** The Levels a market Order walked are still there for the next one, and nobody reacts to them.
+- **No funding, no mark price.** Positions cost nothing to hold, and they are valued and liquidated at the Mid price, with no insurance fund or auto-deleveraging.
+- **No latency.** An Order fills against the Book the worker holds at that moment.
+- **Stale Books pause everything.** A Stop-loss the price crossed while a Book was Stale fills on the first Trade that reaches it after the rebuild, against that Book, so it can fill worse than a real stop would.
+- **Catch-up knows only 1-minute Candles.** The order of the low and the high inside a minute is guessed, everything crossed fills at exactly its own price with no slippage, and when one Candle crossed both a Take-profit and a Stop-loss (or the liquidation price), the loss counts.
+- **Catch-up reaches 10 days.** Past ten days from the last save the account is not caught up; it carries on from the live price.
+- **One browser.** The account lives in this browser's storage; another browser or device starts its own.
 
 ## How it works
 
@@ -33,7 +60,13 @@ flowchart TB
       REPLAY["Replay<br/>a second market state"]
       FU["Frame updater<br/>changes since last pull"]
     end
+    subgraph TRADEW["trading chunk · loads on the first live Frame · ADR 0017"]
+      DESK["Paper desk<br/>commands · saves · news"]
+      ACCT["Paper account<br/>Positions · Orders · Margin<br/>pure, in the market layer"]
+      CATCH["Catch-up<br/>1m Candles since the save"]
+    end
   end
+  IDB[("IndexedDB<br/>the saved Paper account")]
 
   subgraph MT["Main thread"]
     LOOP["Frame loop<br/>one rAF loop · ADR 0002"]
@@ -47,6 +80,12 @@ flowchart TB
     end
     SHELL["React shell<br/>ui-sdk + Tailwind · ADR 0015"]
     STORE["UI store · Zustand<br/>UI state only · ADR 0016"]
+    subgraph TRADEV["trading chunk · lazy, after the first live Frame"]
+      TICKET["Ticket column<br/>a sheet on a phone"]
+      POS["Positions panel<br/>Positions · Orders · History · Stats"]
+      TOASTS["Toasts"]
+    end
+    ANN["Live region<br/>polite · ADR 0014"]
   end
 
   WS -->|raw text| ADAPT
@@ -63,6 +102,15 @@ flowchart TB
   STORE -->|Market · Interval · tab · theme| LOOP
   SHELL <--> STORE
   SHELL -.->|ref callbacks| PAINTERS
+  LIVE -->|"each Trade and Book change"| ACCT
+  REST -->|"1m Candles since the save"| CATCH
+  CATCH --> ACCT
+  DESK <--> ACCT
+  DESK <-->|"after every change"| IDB
+  ACCT -->|"account · estimate · news"| FU
+  LOOP -->|"account · estimate"| TICKET & POS
+  LOOP -->|news| TOASTS & ANN
+  TICKET & POS -.->|"Orders · close · cancel<br/>exits · Reset"| DESK
 
   classDef ext fill:#64748b1a,stroke:#64748b,stroke-dasharray:4 3
   classDef feed fill:#d977061f,stroke:#d97706
@@ -73,8 +121,10 @@ flowchart TB
   class WS,REST ext
   class ADAPT,BACK feed
   class LIVE market
-  class REC,REPLAY,FU session
-  class LOOP,CHART,BOOK,TRADES,DEPTH,TOPBAR,STATUS,SHELL,STORE view
+  class REC,REPLAY,FU,DESK,CATCH session
+  class ACCT market
+  class IDB ext
+  class LOOP,CHART,BOOK,TRADES,DEPTH,TOPBAR,STATUS,SHELL,STORE,TICKET,POS,TOASTS,ANN view
 
   click WS "https://github.com/marcin-sieradzki/live-market-view/blob/main/docs/coinbase-feed.md"
   click REST "https://github.com/marcin-sieradzki/live-market-view/blob/main/docs/coinbase-feed.md"
@@ -93,6 +143,13 @@ flowchart TB
   click STATUS "https://github.com/marcin-sieradzki/live-market-view/blob/main/src/view/status-bar.ts"
   click SHELL "https://github.com/marcin-sieradzki/live-market-view/blob/main/src/view/App.tsx"
   click STORE "https://github.com/marcin-sieradzki/live-market-view/blob/main/src/view/ui-store.ts"
+  click DESK "https://github.com/marcin-sieradzki/live-market-view/blob/main/src/session/trading.ts"
+  click ACCT "https://github.com/marcin-sieradzki/live-market-view/blob/main/src/market/paper-account.ts"
+  click CATCH "https://github.com/marcin-sieradzki/live-market-view/blob/main/src/market/paper-catch-up.ts"
+  click TICKET "https://github.com/marcin-sieradzki/live-market-view/blob/main/src/view/TicketColumn.tsx"
+  click POS "https://github.com/marcin-sieradzki/live-market-view/blob/main/src/view/PositionsPanel.tsx"
+  click TOASTS "https://github.com/marcin-sieradzki/live-market-view/blob/main/src/view/trading-toasts.tsx"
+  click ANN "https://github.com/marcin-sieradzki/live-market-view/blob/main/src/view/frame-loop.ts"
   style CB fill:#64748b0d,stroke:#64748b,stroke-dasharray:4 3
   style WK fill:#64748b0d,stroke:#94a3b8
   style MT fill:#64748b0d,stroke:#94a3b8
@@ -100,6 +157,8 @@ flowchart TB
   style MARKETL fill:transparent,stroke:#059669
   style SESSIONL fill:transparent,stroke:#3b82f6
   style PAINTERS fill:transparent,stroke:#8b5cf6
+  style TRADEW fill:transparent,stroke:#94a3b8,stroke-dasharray:4 3
+  style TRADEV fill:transparent,stroke:#94a3b8,stroke-dasharray:4 3
 ```
 
 **1. Feed.** One WebSocket to Coinbase Advanced Trade carries the heartbeats, market_trades and level2 channels for both Markets ([`src/feed/socket.ts`](src/feed/socket.ts), [docs/coinbase-feed.md](docs/coinbase-feed.md)). The Feed adapter ([`src/feed/feed.ts`](src/feed/feed.ts), [`coinbase.ts`](src/feed/coinbase.ts)) parses each raw message into market events, checks its sequence number and watches for silence; nothing above it knows the exchange's format ([ADR 0003](docs/adr/0003-coinbase-advanced-trade-behind-an-adapter.md)). On start the worker also asks the Exchange REST API for each Market's increments ([`increments.ts`](src/feed/increments.ts)) and pages back 3,000 1m Candles ([`backfill.ts`](src/feed/backfill.ts), [ADR 0006](docs/adr/0006-candles-are-built-from-trades.md)). All of it runs in the worker ([`src/worker.ts`](src/worker.ts), [ADR 0004](docs/adr/0004-the-feed-runs-in-a-web-worker.md)), and each layer imports only the one below ([ADR 0009](docs/adr/0009-four-layers.md)).
@@ -111,6 +170,8 @@ flowchart TB
 **4. Once-per-Frame pull.** The frame loop ([`src/view/frame-loop.ts`](src/view/frame-loop.ts)) is the one `requestAnimationFrame` loop. After each Frame it posts a pull naming the Market and side-panel tab on screen; the worker answers with a Frame update holding only what changed (the top 16 Levels per side, new Trades, appended and forming Candles, stats), or `null` when nothing did ([ADR 0010](docs/adr/0010-the-view-pulls-once-per-frame.md)). A slow or hidden tab gets fewer, larger updates instead of a queue.
 
 **5. Painters and the React shell.** The frame loop hands each update to painters that write straight into canvases and DOM nodes: the chart's two stacked canvases, where only the top one is redrawn every Frame ([`chart.ts`](src/view/chart.ts), [ADR 0012](docs/adr/0012-two-canvas-layers.md)), the Book table that writes only changed cells ([`book-table.ts`](src/view/book-table.ts)), the Trades table ([`trades-table.ts`](src/view/trades-table.ts)), the depth chart ([`depth-chart.ts`](src/view/depth-chart.ts)), the top bar ([`top-bar.ts`](src/view/top-bar.ts)) and the status bar ([`status-bar.ts`](src/view/status-bar.ts)). No live value goes through React ([ADR 0002](docs/adr/0002-painting-happens-outside-react.md)). React renders only the shell, from ui-sdk components and Tailwind ([`App.tsx`](src/view/App.tsx), [ADR 0015](docs/adr/0015-ui-sdk-and-tailwind.md)) and attaches the painters' elements through ref callbacks; the Zustand store holds only what a person chooses, such as Market, Interval, tab and theme, which the frame loop reads each Frame ([`ui-store.ts`](src/view/ui-store.ts), [ADR 0016](docs/adr/0016-zustand-for-ui-state-only.md)). Prices are never announced on their own ([ADR 0014](docs/adr/0014-prices-are-never-announced-automatically.md)).
+
+**6. Paper account.** The Paper account ([`src/market/paper-account.ts`](src/market/paper-account.ts)) is pure, like market state, and the Session applies every live Trade and Book change to it right after market state, so a Stop-loss or Liquidation is checked on every price, not once per Frame. It sits behind the Paper desk ([`src/session/trading.ts`](src/session/trading.ts)), which takes the view's commands, saves the account to IndexedDB and collects what the account did by itself. Both load in the worker's own chunk on the first live Frame or Order; before the account goes live, the desk catches up the time the tab was closed from 1-minute Candles ([`paper-catch-up.ts`](src/market/paper-catch-up.ts), [`trading-candles.ts`](src/feed/trading-candles.ts)). The Frame update carries the account, the ticket's estimate and that news. The view's trading chunk ([`trading.tsx`](src/view/trading.tsx)), loaded lazily after the first live Frame, holds the ticket column, the Positions panel, the toasts and the Position and Order lines on the chart's top canvas; the frame loop paints the account and the estimate into it like any other painter, and sends news to the toasts and the live region. The two trading chunks are kept out of the 150 KB first load and share a 25 KB cap ([ADR 0017](docs/adr/0017-paper-trading-runs-in-the-worker-as-perpetuals.md), [ADR 0015](docs/adr/0015-ui-sdk-and-tailwind.md)).
 
 ### When something breaks
 
@@ -126,8 +187,10 @@ flowchart LR
   LIVEOK["Book rebuilt, never patched<br/>Connection state: live"]
   DEAD["Worker dead<br/>no answer to a pull in 10 s, or an error"]
   RESTART["Main thread restarts it<br/>new worker, at least 5 s apart<br/>the Recording starts over"]
+  PAUSE["Paper account paused<br/>Orders refused · no Fills,<br/>exits or Liquidations"]
 
   GAP & SIL & CLOSE --> STALE --> WAIT --> RESUB --> SNAP --> LIVEOK
+  STALE -.-> PAUSE -.->|resumes| LIVEOK
   DEAD --> RESTART -->|started as restarted| STALE
 
   classDef ext fill:#64748b1a,stroke:#64748b,stroke-dasharray:4 3
@@ -140,6 +203,7 @@ flowchart LR
   class STALE,WAIT,RESUB,SNAP feed
   class LIVEOK market
   class RESTART view
+  class PAUSE market
 
   click GAP "https://github.com/marcin-sieradzki/live-market-view/blob/main/docs/adr/0007-a-gap-breaks-the-book.md"
   click SIL "https://github.com/marcin-sieradzki/live-market-view/blob/main/src/feed/feed.ts"
@@ -151,9 +215,10 @@ flowchart LR
   click LIVEOK "https://github.com/marcin-sieradzki/live-market-view/blob/main/src/market/market-state.ts"
   click DEAD "https://github.com/marcin-sieradzki/live-market-view/blob/main/src/view/frame-loop.ts"
   click RESTART "https://github.com/marcin-sieradzki/live-market-view/blob/main/src/view/frame-loop.ts"
+  click PAUSE "https://github.com/marcin-sieradzki/live-market-view/blob/main/docs/adr/0017-paper-trading-runs-in-the-worker-as-perpetuals.md"
 ```
 
-**6. Gap, Stale and recovery.** A skipped sequence number (a Gap), 5 s without any message, or a closed socket makes every Book Stale: it may be wrong, so the view greys it out and says so. The adapter drops the connection, waits 1, 2, 4 … up to 30 s plus jitter (offline after 3 failures in a row, still trying), reconnects and subscribes again; the fresh level2 snapshot rebuilds each Book, which is never patched ([`feed.ts`](src/feed/feed.ts), [ADR 0007](docs/adr/0007-a-gap-breaks-the-book.md)). If the worker itself stops answering pulls for 10 s, or throws, the frame loop terminates it and starts a new one, at least 5 s apart; the new worker starts with every Book Stale, and the Recording starts over with it.
+**7. Gap, Stale and recovery.** A skipped sequence number (a Gap), 5 s without any message, or a closed socket makes every Book Stale: it may be wrong, so the view greys it out and says so. The adapter drops the connection, waits 1, 2, 4 … up to 30 s plus jitter (offline after 3 failures in a row, still trying), reconnects and subscribes again; the fresh level2 snapshot rebuilds each Book, which is never patched ([`feed.ts`](src/feed/feed.ts), [ADR 0007](docs/adr/0007-a-gap-breaks-the-book.md)). The Paper account pauses with a Stale Book: Orders on it are refused, and nothing fills, triggers or liquidates until it is rebuilt. If the worker itself stops answering pulls for 10 s, or throws, the frame loop terminates it and starts a new one, at least 5 s apart; the new worker starts with every Book Stale, and the Recording starts over with it.
 
 ### Recording and Replay
 
@@ -201,7 +266,7 @@ flowchart LR
   style MT fill:#64748b0d,stroke:#94a3b8
 ```
 
-**7. Recording files.** The transport bar ([`TransportBar.tsx`](src/view/TransportBar.tsx)) sends replay commands to the Session: play, pause, 1x, 5x or 20x, seek, step and Back to live. A seek starts from the nearest Snapshot and plays the events up to the Playhead. Export saves the Recording as a `.lmvr` file, a small header and gzipped typed arrays ([`recording-file.ts`](src/session/recording-file.ts)); Load replays one with the same transport bar until Back to live ([`RecordingFiles.tsx`](src/view/RecordingFiles.tsx), [ADR 0005](docs/adr/0005-a-recording-is-the-event-log.md)).
+**8. Recording files.** The transport bar ([`TransportBar.tsx`](src/view/TransportBar.tsx)) sends replay commands to the Session: play, pause, 1x, 5x or 20x, seek, step and Back to live. A seek starts from the nearest Snapshot and plays the events up to the Playhead. Export saves the Recording as a `.lmvr` file, a small header and gzipped typed arrays ([`recording-file.ts`](src/session/recording-file.ts)); Load replays one with the same transport bar until Back to live ([`RecordingFiles.tsx`](src/view/RecordingFiles.tsx), [ADR 0005](docs/adr/0005-a-recording-is-the-event-log.md)).
 
 ### Stress mode
 
@@ -253,7 +318,7 @@ flowchart LR
   style MT fill:#64748b0d,stroke:#94a3b8
 ```
 
-**8. Stress mode** (`?stress=1`, [ADR 0008](docs/adr/0008-measurements-come-from-a-replayed-recording.md)). The Stress Feed ([`stress-feed.ts`](src/feed/stress-feed.ts)) plays a Recording as raw Coinbase text at x1, x10 or x50 its message rate, looping, through the same adapter, Session and painters as live. Each of the Stress bar's switches ([`StressBar.tsx`](src/view/StressBar.tsx)) puts one change back to its "before": Parse runs the adapter on the main thread ([`stress-main-thread.ts`](src/stress/stress-main-thread.ts)), Paint has the worker push an update after every message, Chart redraws the whole chart every Frame and Book rewrites every cell. The numbers are under [Measurements](#measurements).
+**9. Stress mode** (`?stress=1`, [ADR 0008](docs/adr/0008-measurements-come-from-a-replayed-recording.md)). The Stress Feed ([`stress-feed.ts`](src/feed/stress-feed.ts)) plays a Recording as raw Coinbase text at x1, x10 or x50 its message rate, looping, through the same adapter, Session and painters as live. Each of the Stress bar's switches ([`StressBar.tsx`](src/view/StressBar.tsx)) puts one change back to its "before": Parse runs the adapter on the main thread ([`stress-main-thread.ts`](src/stress/stress-main-thread.ts)), Paint has the worker push an update after every message, Chart redraws the whole chart every Frame and Book rewrites every cell. The numbers are under [Measurements](#measurements).
 
 ## Design
 
@@ -309,3 +374,5 @@ From one short pass in a sandbox (4x throttled, software rendering, 3 s a row), 
 ### Bundle size
 
 `npm run build && npm run budget`: 147.0 KB gzipped of the 150 KB budget (the app 137.1 KB, the worker 9.9 KB). Stress mode loads only with `?stress=1`, in its own chunks that the budget lists but does not count: 4.6 KB (the Stress bar 1.2 KB, the main-thread parser 1.4 KB, the Stress player in the worker 2.0 KB). Stress mode added 0.9 KB to the app (the switches the frame loop reads) and 0.6 KB to the worker (routing its messages).
+
+Paper trading (2026-12-03): the first load is 149.8 KB (the app 138.8 KB, the worker 11.0 KB). The trading code loads after the first live Frame or Order, in chunks that share a 25 KB cap of their own: 23.7 KB (the view's trading UI 17.0 KB, the Paper account in the worker 6.3 KB, the catch-up Candle fetcher 0.4 KB). The phone's ticket sheet is a native `<dialog>` because ui-sdk's Drawer or Dialog would not fit in that cap.
