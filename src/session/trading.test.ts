@@ -1,0 +1,193 @@
+import { describe, expect, it } from 'vitest'
+import { applyEvent, createMarketState, type MarketState } from '../market/market-state.ts'
+import { createPaperDesk, type AccountStorage } from './trading.ts'
+
+/** Money is in millionths of a dollar. */
+const usd = (dollars: number) => Math.round(dollars * 1_000_000)
+const BTC = 100_000_000
+
+/** Bid 99.99 and ask 100.00 on BTC-USD, ten BTC each side. */
+function liveBook(): MarketState {
+  const state = createMarketState()
+  applyEvent(state, {
+    kind: 'increments',
+    receivedAt: 0,
+    market: 'BTC-USD',
+    increments: { price: '0.01', size: '0.00000001' },
+  })
+  applyEvent(state, {
+    kind: 'book',
+    seq: 1,
+    receivedAt: 0,
+    market: 'BTC-USD',
+    snapshot: true,
+    bids: [9999, 10 * BTC],
+    asks: [10000, 10 * BTC],
+  })
+  return state
+}
+
+/** IndexedDB's stand-in: keeps a copy, as structured clone would, so later changes can't leak in. */
+function memoryStorage(saved?: unknown): AccountStorage & { saved: unknown; writes: number } {
+  const store = {
+    saved: saved === undefined ? undefined : structuredClone(saved),
+    writes: 0,
+    load: () => Promise.resolve(structuredClone(store.saved)),
+    save: (record: unknown) => {
+      store.saved = structuredClone(record)
+      store.writes += 1
+      return Promise.resolve()
+    },
+  }
+  return store
+}
+
+const buy = (dollars: number) =>
+  ({ do: 'order', market: 'BTC-USD', side: 'buy', size: { usd: usd(dollars) } }) as const
+
+describe('the Paper account kept across reloads (ADR 0017)', () => {
+  it('starts at $10,000 when nothing was saved', async () => {
+    const desk = await createPaperDesk({ storage: memoryStorage() })
+    const value = desk.value(liveBook())
+    expect(value.balance).toBe(usd(10_000))
+    expect(value.positions).toEqual([])
+    expect(value.inMemory).toBeUndefined()
+  })
+
+  it('saves after an Order fills, and a reload comes back to the same account', async () => {
+    const storage = memoryStorage()
+    const live = liveBook()
+    const first = await createPaperDesk({ storage, now: () => 1_000 })
+    expect(first.trade(buy(1_000), live).filled).toBe(true)
+    await first.saving()
+
+    const reloaded = await createPaperDesk({ storage })
+    const value = reloaded.value(live)
+    // $1,000 at 100.00 is 10 BTC; the balance is $10,000 less $1,000 of margin at 1x and a 50¢ fee.
+    expect(value.balance).toBe(usd(8_999.5))
+    expect(value.positions).toEqual([
+      expect.objectContaining({ market: 'BTC-USD', side: 'long', size: 10 * BTC, entry: 10000 }),
+    ])
+    expect(storage.saved).toMatchObject({ version: 1, savedAt: 1_000 })
+  })
+
+  it('does not write when an Order is refused', async () => {
+    const storage = memoryStorage()
+    const desk = await createPaperDesk({ storage })
+    expect(desk.trade(buy(5), liveBook()).filled).toBe(false)
+    await desk.saving()
+    expect(storage.writes).toBe(0)
+  })
+
+  it('Reset goes back to $10,000 with nothing open, and stays reset after a reload', async () => {
+    const storage = memoryStorage()
+    const live = liveBook()
+    const desk = await createPaperDesk({ storage })
+    desk.trade(buy(1_000), live)
+    desk.reset()
+    expect(desk.value(live)).toMatchObject({ balance: usd(10_000), positions: [] })
+    await desk.saving()
+
+    const reloaded = await createPaperDesk({ storage })
+    expect(reloaded.value(live)).toMatchObject({ balance: usd(10_000), positions: [] })
+  })
+
+  it('keeps only the latest account when Orders come faster than writes finish', async () => {
+    let release: () => void = () => {}
+    const storage = memoryStorage()
+    const slow: AccountStorage = {
+      load: storage.load,
+      save: (record) =>
+        new Promise((resolve) => {
+          release = () => void storage.save(record).then(resolve)
+        }),
+    }
+    const live = liveBook()
+    const desk = await createPaperDesk({ storage: slow })
+    desk.trade(buy(100), live)
+    desk.trade(buy(100), live)
+    desk.trade(buy(100), live)
+    const turn = () => new Promise((resolve) => setTimeout(resolve))
+    release()
+    await turn()
+    release()
+    await desk.saving()
+    // One write for the first Order, then one for the two that came while it was in flight.
+    expect(storage.writes).toBe(2)
+    const reloaded = await createPaperDesk({ storage })
+    expect(reloaded.value(live).positions[0]?.size).toBe(3 * BTC)
+  })
+
+  it('runs in memory, and says so, without storage', async () => {
+    const desk = await createPaperDesk({ storage: null })
+    const live = liveBook()
+    expect(desk.trade(buy(1_000), live).filled).toBe(true)
+    await desk.saving()
+    expect(desk.value(live)).toMatchObject({ inMemory: true, balance: usd(8_999.5) })
+  })
+
+  it('runs in memory when storage cannot be read', async () => {
+    const desk = await createPaperDesk({
+      storage: { load: () => Promise.reject(new Error('blocked')), save: () => Promise.resolve() },
+    })
+    expect(desk.value(liveBook())).toMatchObject({ inMemory: true, balance: usd(10_000) })
+  })
+
+  it('carries on in memory when a write fails, keeping the account it has', async () => {
+    const storage = memoryStorage()
+    const desk = await createPaperDesk({
+      storage: { load: storage.load, save: () => Promise.reject(new Error('quota')) },
+    })
+    const live = liveBook()
+    desk.trade(buy(1_000), live)
+    await desk.saving()
+    expect(desk.value(live)).toMatchObject({ inMemory: true, balance: usd(8_999.5) })
+  })
+})
+
+describe('the saved format', () => {
+  const position = { side: 'long', size: BTC, cost: usd(100), margin: usd(100), leverage: 1 }
+
+  it('reads a saved account with fields this version does not know, and keeps them', async () => {
+    const storage = memoryStorage({
+      version: 1,
+      savedAt: 5,
+      account: {
+        balance: usd(9_000),
+        positions: { 'BTC-USD': { ...position, takeProfit: 12000 } },
+        orders: [{ id: 1 }],
+      },
+      extra: 'from a later release',
+    })
+    const desk = await createPaperDesk({ storage })
+    const live = liveBook()
+    expect(desk.value(live)).toMatchObject({ balance: usd(9_000), positions: [{ size: BTC }] })
+    desk.trade(buy(100), live)
+    await desk.saving()
+    expect(storage.saved).toMatchObject({
+      version: 1,
+      account: { positions: { 'BTC-USD': { takeProfit: 12000 } }, orders: [{ id: 1 }] },
+    })
+  })
+
+  it('fills in what an older save lacks from a fresh account', async () => {
+    const desk = await createPaperDesk({
+      storage: memoryStorage({ version: 1, savedAt: 5, account: {} }),
+    })
+    expect(desk.value(liveBook())).toMatchObject({ balance: usd(10_000), positions: [] })
+  })
+
+  it.each([
+    ['nothing usable', 'garbage'],
+    ['another version', { version: 2, savedAt: 5, account: { balance: usd(1) } }],
+    ['a balance that is not whole money', { version: 1, savedAt: 5, account: { balance: 1.5 } }],
+    [
+      'a broken Position',
+      { version: 1, savedAt: 5, account: { balance: 1, positions: { 'BTC-USD': { side: 'up' } } } },
+    ],
+  ])('starts again at $10,000 from %s', async (_, saved) => {
+    const desk = await createPaperDesk({ storage: memoryStorage(saved) })
+    expect(desk.value(liveBook())).toMatchObject({ balance: usd(10_000), positions: [] })
+    expect(desk.value(liveBook()).inMemory).toBeUndefined()
+  })
+})
