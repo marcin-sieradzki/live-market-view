@@ -122,7 +122,7 @@ function Legend({ title }: { title: string }) {
   return (
     <div
       ref={attachLegend}
-      className="group font-number pointer-events-none absolute top-2 left-3 flex flex-wrap gap-x-3 gap-y-1 pr-24 text-xs text-fg"
+      className="group font-number pointer-events-none absolute top-2 left-3 flex max-w-[calc(100%-7.5rem)] flex-wrap gap-x-3 gap-y-1 text-xs text-fg max-sm:rounded-md max-sm:bg-panel/85 max-sm:px-1.5 max-sm:py-0.5"
     >
       <span className="font-semibold">{title}</span>
       <span ref={attachTime} className="text-mut" />
