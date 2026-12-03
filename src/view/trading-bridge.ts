@@ -1,5 +1,5 @@
 import type {
-  AccountValue,
+  AccountView,
   Increments,
   MarketId,
   PaperResult,
@@ -20,7 +20,7 @@ export interface TradingView {
  * chunk reads them when it paints, so nothing is lost before it arrives.
  */
 export const trading = {
-  account: null as AccountValue | null,
+  account: null as AccountView | null,
   markets: null as Record<MarketId, { increments: Increments | null }> | null,
   post: null as ((message: ToWorker) => void) | null,
   view: null as TradingView | null,

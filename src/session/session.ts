@@ -5,15 +5,10 @@ import {
   type MarketId,
   type MarketState,
 } from '../market/market-state.ts'
-import type {
-  AccountValue,
-  Exits,
-  ExitsResult,
-  MarketOrder,
-  OrderResult,
-} from '../market/paper-account.ts'
+import type { Exits, ExitsResult, MarketOrder, OrderResult } from '../market/paper-account.ts'
 import {
   createFrameUpdater,
+  type AccountView,
   type FrameUpdate,
   type SessionClock,
   type Wanted,
@@ -58,10 +53,14 @@ export type PaperResult = OrderResult | ExitsResult
  * handed to the Session when it arrives; until then the Frame update carries no account.
  */
 export interface PaperDesk {
-  trade(command: PaperCommand, live: MarketState): PaperResult
+  trade(command: Exclude<PaperCommand, { do: 'exits' }>, live: MarketState): OrderResult
+  /** Sets or clears a Position's Take-profit and Stop-loss. */
+  exits(exits: Exits, live: MarketState): ExitsResult
   /** Each live Trade, after market state took it: it may reach a Take-profit or Stop-loss. */
   receive(trade: MarketEvent & { kind: 'trade' }, live: MarketState): void
-  value(live: MarketState): AccountValue
+  /** Back to $10,000 with nothing open, and nothing of the old account kept. */
+  reset(): void
+  value(live: MarketState): AccountView
 }
 
 export interface SessionOptions {
@@ -192,7 +191,11 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
     /** An Order or a close, filled against the live Book whatever the view shows. */
     trade(command: PaperCommand): PaperResult {
       if (!paper) return { filled: false, reason: 'The Paper account is still loading.' }
-      return paper.trade(command, live)
+      return command.do === 'exits' ? paper.exits(command, live) : paper.trade(command, live)
+    },
+    /** Reset to $10,000 (ADR 0017). */
+    resetPaper(): void {
+      paper?.reset()
     },
     /** The Recording's window as a file (ADR 0005), with the Candles from before it. */
     exportRecording(): Promise<Uint8Array> {

@@ -353,7 +353,9 @@ export function checkExits(
   if (!held) return null
   const { price } = trade
   const long = held.side === 'long'
-  const { takeProfit: tp, stopLoss: sl } = held
+  // A Position saved before exits existed has neither field.
+  const tp = held.takeProfit ?? null
+  const sl = held.stopLoss ?? null
   // The Stop-loss first, as in catch-up, should one Trade ever reach both.
   const reason: ExitReason | null =
     sl !== null && (long ? price <= sl : price >= sl)
@@ -402,8 +404,8 @@ export function valueAccount(account: PaperAccount, state: MarketState): Account
       mid,
       margin: position.margin,
       unrealised: pnl,
-      takeProfit: position.takeProfit,
-      stopLoss: position.stopLoss,
+      takeProfit: position.takeProfit ?? null,
+      stopLoss: position.stopLoss ?? null,
     })
   }
   return {

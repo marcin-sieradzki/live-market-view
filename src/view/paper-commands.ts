@@ -29,3 +29,8 @@ export function settlePaper(id: number, result: PaperResult): void {
   waiting.get(id)?.(result)
   waiting.delete(id)
 }
+
+/** Back to $10,000 with nothing open; the next Frame update shows it (ADR 0017). */
+export function resetPaper(): void {
+  trading.post?.({ type: 'paper-reset' })
+}

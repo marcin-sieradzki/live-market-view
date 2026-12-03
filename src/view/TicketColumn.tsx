@@ -11,7 +11,7 @@ import { cn } from './cn.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import { exitsFrom, PRICE_INPUT } from './exits.ts'
 import { formatMoney, parseMoney } from './money.ts'
-import { sendPaper } from './paper-commands.ts'
+import { resetPaper, sendPaper } from './paper-commands.ts'
 import { TICKET_PLACE } from './trading-frames.ts'
 import { useUi } from './ui-store.ts'
 
@@ -38,6 +38,47 @@ function describe(result: OrderResult): { text: string; kind: 'done' | 'block' }
   }
 }
 
+const MINI =
+  'h-[26px] rounded-[8px] border-0 px-2.5 text-[12px] font-medium whitespace-nowrap shadow-[inset_0_0_0_1px_var(--hair)]'
+
+/** Reset to $10,000, asked twice since it closes everything (ADR 0017). */
+function ResetAccount() {
+  const [asking, setAsking] = useState(false)
+  if (!asking) {
+    return (
+      <Button
+        type="button"
+        onClick={() => setAsking(true)}
+        className={cn(MINI, 'bg-raise text-fg')}
+      >
+        Reset to $10,000
+      </Button>
+    )
+  }
+  return (
+    <span role="group" aria-label="Close everything and start again?" className="flex gap-1.5">
+      <Button
+        type="button"
+        autoFocus
+        onClick={() => {
+          resetPaper()
+          setAsking(false)
+        }}
+        className={cn(MINI, 'bg-down text-panel shadow-none')}
+      >
+        Reset
+      </Button>
+      <Button
+        type="button"
+        onClick={() => setAsking(false)}
+        className={cn(MINI, 'bg-raise text-fg')}
+      >
+        Keep
+      </Button>
+    </span>
+  )
+}
+
 /** The Paper account at the top of the ticket column (layout T2); the frame loop writes it. */
 function AccountHeader() {
   return (
@@ -45,7 +86,10 @@ function AccountHeader() {
       ref={attachAccount}
       className="flex flex-col gap-2 p-3 shadow-[inset_0_-1px_0_var(--hair)]"
     >
-      <h2 className={cn(LABEL, 'm-0 font-normal')}>Paper account · equity</h2>
+      <div className="flex min-h-[26px] items-center justify-between gap-2">
+        <h2 className={cn(LABEL, 'm-0 font-normal whitespace-nowrap')}>Paper account · equity</h2>
+        <ResetAccount />
+      </div>
       <p
         data-account="equity"
         className="font-figure m-0 text-[26px] leading-8 font-semibold tabular-nums"
@@ -69,6 +113,9 @@ function AccountHeader() {
           </dd>
         </div>
       </dl>
+      <p data-account="memory" hidden className="m-0 text-[12px] leading-[1.35] text-mut">
+        This browser keeps no storage here, so the account lasts only until the tab closes.
+      </p>
     </div>
   )
 }

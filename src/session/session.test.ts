@@ -230,7 +230,7 @@ describe('Take-profit and Stop-loss through the Session (ADR 0017)', () => {
   })
   const trade = (n: number, price: number) => tradeAt(T0 + n, price)
 
-  function trading() {
+  async function trading() {
     const session = createSession()
     session.receive({
       kind: 'increments',
@@ -239,12 +239,12 @@ describe('Take-profit and Stop-loss through the Session (ADR 0017)', () => {
       increments: { price: '0.01', size: '0.00000001' },
     })
     session.receive(book(1, 9999, 10000))
-    session.attachPaper(createPaperDesk())
+    session.attachPaper(await createPaperDesk({ storage: null }))
     return session
   }
 
-  it('closes the live Position when a live Trade reaches its Stop-loss', () => {
-    const session = trading()
+  it('closes the live Position when a live Trade reaches its Stop-loss', async () => {
+    const session = await trading()
     session.trade({
       do: 'order',
       market: 'BTC-USD',
@@ -260,8 +260,8 @@ describe('Take-profit and Stop-loss through the Session (ADR 0017)', () => {
     expect(session.takeFrameUpdate()?.account?.positions).toEqual([])
   })
 
-  it('sets and clears them by command', () => {
-    const session = trading()
+  it('sets and clears them by command', async () => {
+    const session = await trading()
     session.trade({ do: 'order', market: 'BTC-USD', side: 'buy', size: { usd: 100_000_000 } })
     expect(
       session.trade({ do: 'exits', market: 'BTC-USD', takeProfit: 10500, stopLoss: null }),
