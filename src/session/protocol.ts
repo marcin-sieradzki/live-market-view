@@ -28,7 +28,7 @@ export type {
 } from './frame-update.ts'
 export { REPLAY_SPEEDS } from './session.ts'
 export type { PaperCommand, PaperResult } from './session.ts'
-export { MIN_ORDER } from '../market/paper-account.ts'
+export { MAX_LEVERAGE, MIN_ORDER } from '../market/paper-account.ts'
 export type {
   AccountValue,
   ExitsResult,

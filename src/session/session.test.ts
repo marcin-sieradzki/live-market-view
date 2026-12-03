@@ -217,6 +217,40 @@ describe('a Recording file in the Session', () => {
   })
 })
 
+describe('the Paper account in the Session', () => {
+  const book = (seq: number, bid: number, ask: number): MarketEvent => ({
+    kind: 'book',
+    seq,
+    receivedAt: T0 + seq,
+    market: 'BTC-USD',
+    snapshot: true,
+    bids: [bid, 1_000_000_000],
+    asks: [ask, 1_000_000_000],
+  })
+
+  it('liquidates a live Position on the Book change that crosses its liquidation price', async () => {
+    const session = createSession({ now: () => T0 })
+    session.attachPaper(await createPaperDesk({ storage: null }))
+    session.receive({
+      kind: 'increments',
+      receivedAt: T0,
+      market: 'BTC-USD',
+      increments: { price: '0.01', size: '0.00000001' },
+    })
+    session.receive(book(1, 9999, 10000))
+    session.trade({
+      do: 'order',
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: 100_000_000 },
+      leverage: 10,
+    })
+    expect(session.takeFrameUpdate()?.account?.positions[0]?.liquidation).toBe(9045)
+    session.receive(book(2, 9040, 9041))
+    expect(session.takeFrameUpdate()?.account?.positions).toEqual([])
+  })
+})
+
 describe('Take-profit and Stop-loss through the Session (ADR 0017)', () => {
   const BTC = 100_000_000
   const book = (seq: number, bid: number, ask: number): MarketEvent => ({

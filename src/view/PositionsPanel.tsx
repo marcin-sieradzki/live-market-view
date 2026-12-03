@@ -44,6 +44,7 @@ function PositionRow({
       <td data-part="mid" className={CELL} />
       <td data-part="pnl" className={cn(CELL, SIGNED)} />
       <td data-part="margin" className={CELL} />
+      <td data-part="liquidation" className={cn(CELL, 'text-warn')} />
       <td className={CELL}>
         <span data-part="tp" className="text-up" /> <span className="text-mut">/</span>{' '}
         <span data-part="sl" className="text-down" />{' '}
@@ -185,7 +186,7 @@ export function PositionsPanel() {
           className="relative min-h-0 flex-1 overflow-auto focus-visible:outline-2 focus-visible:outline-offset-[-2px]"
         >
           <div ref={attachAccount}>
-            <table className="font-number w-full min-w-[900px] border-collapse text-[12px] tabular-nums">
+            <table className="font-number w-full min-w-[980px] border-collapse text-[12px] tabular-nums">
               <caption className="sr-only">Open Positions, valued at the Mid price</caption>
               <thead>
                 <tr>
@@ -211,7 +212,7 @@ export function PositionsPanel() {
                     Margin
                   </th>
                   <th scope="col" className={HEAD}>
-                    Take-profit / Stop-loss
+                    Liquidation Take-profit / Stop-loss
                   </th>
                   <th scope="col" className={HEAD}>
                     <span className="sr-only">Close</span>

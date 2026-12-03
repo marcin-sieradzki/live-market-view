@@ -5,7 +5,13 @@ import {
   type MarketId,
   type MarketState,
 } from '../market/market-state.ts'
-import type { Exits, ExitsResult, MarketOrder, OrderResult } from '../market/paper-account.ts'
+import type {
+  Closed,
+  Exits,
+  ExitsResult,
+  MarketOrder,
+  OrderResult,
+} from '../market/paper-account.ts'
 import {
   createFrameUpdater,
   type AccountView,
@@ -56,11 +62,11 @@ export interface PaperDesk {
   trade(command: Exclude<PaperCommand, { do: 'exits' }>, live: MarketState): OrderResult
   /** Sets or clears a Position's Take-profit and Stop-loss. */
   exits(exits: Exits, live: MarketState): ExitsResult
-  /** Each live Trade, after market state took it: it may reach a Take-profit or Stop-loss. */
-  receive(trade: MarketEvent & { kind: 'trade' }, live: MarketState): void
   /** Back to $10,000 with nothing open, and nothing of the old account kept. */
   reset(): void
   value(live: MarketState): AccountView
+  /** A live market event, after market state took it: Liquidations happen here (ADR 0017). */
+  apply(event: MarketEvent, live: MarketState): Closed[]
 }
 
 export interface SessionOptions {
@@ -144,9 +150,8 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
     receive(event: MarketEvent): void {
       received.events += 1
       record(recording, event, live)
-      const fresh = event.kind === 'trade' && event.tradeId > live.markets[event.market].lastTradeId
       applyEvent(live, event)
-      if (fresh && paper) paper.receive(event, live)
+      paper?.apply(event, live)
     },
     /** Called once per Feed message, before its events arrive through `receive`. */
     countMessage(): void {

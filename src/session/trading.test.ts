@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { applyEvent, createMarketState, type MarketState } from '../market/market-state.ts'
+import {
+  applyEvent,
+  createMarketState,
+  type MarketEvent,
+  type MarketState,
+} from '../market/market-state.ts'
 import { createPaperDesk, type AccountStorage } from './trading.ts'
 
 /** Money is in millionths of a dollar. */
@@ -192,6 +197,38 @@ describe('the saved format', () => {
   })
 })
 
+describe('a Liquidation kept across reloads', () => {
+  it('saves the account a Liquidation changed, and nothing for Book changes that change nothing', async () => {
+    const storage = memoryStorage()
+    const live = liveBook()
+    const desk = await createPaperDesk({ storage })
+    desk.trade({ ...buy(100), leverage: 10 }, live)
+    await desk.saving()
+    const writes = storage.writes
+    const book = (seq: number, bid: number) => {
+      const event: MarketEvent = {
+        kind: 'book',
+        seq,
+        receivedAt: 0,
+        market: 'BTC-USD',
+        snapshot: true,
+        bids: [bid, 10 * BTC],
+        asks: [bid + 1, 10 * BTC],
+      }
+      applyEvent(live, event)
+      return desk.apply(event, live)
+    }
+    expect(book(2, 9500)).toEqual([])
+    await desk.saving()
+    expect(storage.writes).toBe(writes)
+    // 1 BTC from 100.00 at 10x is liquidated below a Mid price of 90.4523.
+    expect(book(3, 9000)).toHaveLength(1)
+    await desk.saving()
+    const reloaded = await createPaperDesk({ storage })
+    expect(reloaded.value(live).positions).toEqual([])
+  })
+})
+
 describe('Take-profit and Stop-loss kept across reloads', () => {
   it('saves exits set on a Position, and a close by its Stop-loss', async () => {
     const storage = memoryStorage()
@@ -206,10 +243,10 @@ describe('Take-profit and Stop-loss kept across reloads', () => {
     expect(reloaded.value(live).positions[0]).toMatchObject({ takeProfit: 11000, stopLoss: 9500 })
 
     const writes = storage.writes
-    reloaded.receive({ ...trade, price: 9600 }, live)
+    reloaded.apply({ ...trade, price: 9600 }, live)
     await reloaded.saving()
     expect(storage.writes).toBe(writes)
-    reloaded.receive({ ...trade, price: 9500 }, live)
+    reloaded.apply({ ...trade, price: 9500 }, live)
     await reloaded.saving()
     expect(storage.writes).toBe(writes + 1)
     expect((await createPaperDesk({ storage })).value(live).positions).toEqual([])
@@ -227,7 +264,7 @@ describe('Take-profit and Stop-loss kept across reloads', () => {
     delete position.stopLoss
     const reloaded = await createPaperDesk({ storage })
     expect(reloaded.value(live).positions[0]).toMatchObject({ takeProfit: null, stopLoss: null })
-    reloaded.receive({ ...trade, price: 1 }, live)
+    reloaded.apply({ ...trade, price: 1 }, live)
     expect(reloaded.value(live).positions).toHaveLength(1)
   })
 })

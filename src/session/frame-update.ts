@@ -197,6 +197,7 @@ function sameAccount(a: AccountView, b: AccountView | null): boolean {
       p.mid === q.mid &&
       p.margin === q.margin &&
       p.unrealised === q.unrealised &&
+      p.liquidation === q.liquidation &&
       p.takeProfit === q.takeProfit &&
       p.stopLoss === q.stopLoss
     )

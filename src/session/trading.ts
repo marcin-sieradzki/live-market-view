@@ -1,6 +1,6 @@
 import type { MarketState } from '../market/market-state.ts'
 import {
-  checkExits,
+  applyMarketEvent,
   closePosition,
   createPaperAccount,
   placeMarketOrder,
@@ -79,8 +79,10 @@ export async function createPaperDesk({
       if (set.set) changed()
       return set
     },
-    receive(trade, live) {
-      if (checkExits(account, live, trade)) changed()
+    apply(event, live) {
+      const closed = applyMarketEvent(account, live, event)
+      if (closed.length > 0) changed()
+      return closed
     },
     reset() {
       account = createPaperAccount()

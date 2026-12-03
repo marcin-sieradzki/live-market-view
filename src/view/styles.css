@@ -20,6 +20,8 @@
   --upbar: rgba(76, 195, 138, 0.16);
   --downbar: rgba(242, 139, 130, 0.16);
   --acc: #7db4ff;
+  /* Liquidation prices and lines (layout T2). */
+  --warn: #f2b84b;
   /* The last-price pill's tint at its peak: the most that keeps the change text at 4.5:1. */
   --tint-peak: 16%;
 }
@@ -38,6 +40,7 @@
   --upbar: rgba(21, 115, 76, 0.12);
   --downbar: rgba(184, 58, 49, 0.1);
   --acc: #1f5fc4;
+  --warn: #8a5300;
   --tint-peak: 6%;
   /* The live accent, darkened for a white panel so its line, dot and tab underline reach 3:1. */
   --live-1: #2f6fdc;
@@ -83,6 +86,7 @@
   --color-hair: var(--hair);
   --color-live: var(--live-1);
   --color-acc: var(--acc);
+  --color-warn: var(--warn);
   --font-text: var(--type-text);
   --font-figure: var(--type-figure);
   --font-number: var(--type-number);

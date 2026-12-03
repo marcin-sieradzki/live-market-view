@@ -71,6 +71,7 @@ const checks = [
   ['text', 'down on panel (asks, trades, legend)', (t) => [t.down, t.panel]],
   ['text', 'up on raise (book last price)', (t) => [t.up, t.raise]],
   ['text', 'down on raise (book last price)', (t) => [t.down, t.raise]],
+  ['text', 'warn on panel (liquidation price)', (t) => [t.warn, t.panel]],
   ['text', 'up on its depth bar', (t) => [t.up, over(t.upbar, t.panel)]],
   ['text', 'down on its depth bar', (t) => [t.down, over(t.downbar, t.panel)]],
   ['text', 'mut on depth bar (totals)', (t) => [t.mut, over(t.downbar, t.panel)]],
