@@ -7,21 +7,30 @@ import {
   type FromWorker,
   type Increments,
   type MarketId,
+  type SessionStats,
   type ToWorker,
   type WorkerCrash,
 } from '../session/protocol.ts'
-import { applyBookChange, paintBook, resetBookRows } from './book-table.ts'
-import { formatUnits } from './format.ts'
+import {
+  applyBookChange,
+  bestPrices,
+  paintBook,
+  paintBookStale,
+  resetBookRows,
+} from './book-table.ts'
+import { applyDepth, paintDepth } from './depth-chart.ts'
+import { createChart } from './chart.ts'
 import { createFrameMetrics, recordFrame, watchLongFrames } from './metrics.ts'
-import { paintPriceLine, readPalette, type Palette } from './price-line.ts'
-import { createPriceSeries, pushPoint, type PriceSeries } from './price-series.ts'
-import { paintStatusBar, readStatusPalette } from './status-bar.ts'
+import { readPalette, type Palette } from './palette.ts'
+import { paintStatusBar, readStatusPalette, showCandlesDrawn } from './status-bar.ts'
+import { paintTopBar, topBarFading } from './top-bar.ts'
+import { applyTrades, paintTrades } from './trades-table.ts'
 import { useUi } from './ui-store.ts'
 
 interface Painted {
-  series: PriceSeries
   increments: Increments | null
   lastPrice: number | null
+  stats: SessionStats
   /** The Book may be wrong until rebuilt (ADR 0007). */
   stale: boolean
 }
@@ -31,51 +40,16 @@ const WORKER_TIMEOUT_MS = 10_000
 /** Restarts closer together than this wait out the rest, so a worker failing at once can't spin. */
 const RESTART_SPACING_MS = 5000
 
-// The DOM the loop writes into, attached by the React shell through ref callbacks.
-let canvas: HTMLCanvasElement | null = null
-let ctx: CanvasRenderingContext2D | null = null
-let size = { width: 0, height: 0, dpr: 1 }
+// The DOM the loop writes into, attached by the React shell through ref callbacks. The chart's
+// canvases are attached in chart.ts.
 let domChanged = true
 let connectionLabel: HTMLElement | null = null
-let priceLabel: HTMLElement | null = null
 let shownConnection = ''
-let shownPrice = ''
 let announcer: HTMLElement | null = null
-
-// Observing the device-pixel box makes a zoom (a DPR change) resize the canvas too.
-const resize = new ResizeObserver(([entry]) => {
-  if (!entry || !canvas) return
-  const dpr = window.devicePixelRatio || 1
-  const { width, height } = entry.contentRect
-  canvas.width = Math.round(width * dpr)
-  canvas.height = Math.round(height * dpr)
-  size = { width, height, dpr }
-  domChanged = true
-})
-
-export function attachCanvas(element: HTMLCanvasElement | null): void {
-  if (canvas) resize.unobserve(canvas)
-  canvas = element
-  ctx = element?.getContext('2d') ?? null
-  domChanged = true
-  if (!element) return
-  try {
-    resize.observe(element, { box: 'device-pixel-content-box' })
-  } catch {
-    // Safari has no device-pixel-content-box.
-    resize.observe(element)
-  }
-}
 
 export function attachConnectionLabel(element: HTMLElement | null): void {
   connectionLabel = element
   shownConnection = ''
-  domChanged = true
-}
-
-export function attachPriceLabel(element: HTMLElement | null): void {
-  priceLabel = element
-  shownPrice = ''
   domChanged = true
 }
 
@@ -97,12 +71,13 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
   const markets = {} as Record<MarketId, Painted>
   for (const market of MARKETS) {
     markets[market] = {
-      series: createPriceSeries(),
       increments: null,
       lastPrice: null,
+      stats: { open: null, high: null, low: null, volume: 0 },
       stale: false,
     }
   }
+  const chart = createChart()
   let connection: ConnectionState = 'offline'
   /** Markets whose Book a restarted worker has not yet sent; their first rows are rebuilt ones. */
   const awaitingRebuild = new Set<MarketId>()
@@ -120,6 +95,7 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
   let scriptMs = 0
   let paintedTheme: string | null = null
   let paintedMarket: MarketId | null = null
+  let paintedPanel = ''
 
   const apply = (update: FrameUpdate) => {
     const said: string[] = []
@@ -139,8 +115,11 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
       if (change.book) awaitingRebuild.delete(market)
       if (change.increments) painted.increments = change.increments
       if (change.lastPrice !== undefined) painted.lastPrice = change.lastPrice
-      for (const trade of change.trades) pushPoint(painted.series, trade.time, trade.price)
+      if (change.stats) painted.stats = change.stats
+      chart.apply(market, change)
       if (change.book) applyBookChange(market, change.book)
+      if (change.trades) applyTrades(market, change.trades)
+      if (change.depth) applyDepth(market, change.depth)
     }
     dirty = true
   }
@@ -206,32 +185,41 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
     // This Frame's messages; the script time is the previous Frame's, measured at its end.
     recordFrame(metrics, time, scriptMs, messages)
     messages = 0
-    const { market, theme } = useUi.getState()
+    const { market, interval, theme, panel } = useUi.getState()
     if (theme !== paintedTheme) {
       palette = readPalette(document.documentElement)
       statusPalette = readStatusPalette(document.documentElement)
       paintedTheme = theme
       dirty = true
     }
-    if (market !== paintedMarket) {
+    if (market !== paintedMarket || panel !== paintedPanel) {
       paintedMarket = market
+      paintedPanel = panel
       dirty = true
     }
+    const painted = markets[market]
+    // The chart decides itself whether its base canvas needs a redraw (ADR 0012).
+    if (palette) {
+      chart.paint(
+        market,
+        interval,
+        painted.increments,
+        palette,
+        connection === 'live',
+        performance.now(),
+      )
+      showCandlesDrawn(chart.visible(), chart.total(market, interval))
+    }
+    const now = performance.now()
+    if (dirty || domChanged || topBarFading(now)) {
+      const best = bestPrices(market)
+      paintTopBar(market, painted.increments, painted.lastPrice, painted.stats, best, now)
+    }
     if (dirty || domChanged) {
-      const painted = markets[market]
-      if (ctx && palette) {
-        const increment = painted.increments?.price ?? null
-        paintPriceLine(ctx, size.width, size.height, size.dpr, painted.series, increment, palette)
-      }
-      const price =
-        painted.lastPrice !== null && painted.increments
-          ? formatUnits(painted.lastPrice, painted.increments.price)
-          : '—'
-      if (priceLabel && price !== shownPrice) {
-        priceLabel.textContent = price
-        shownPrice = price
-      }
-      paintBook(market, painted.increments, painted.lastPrice, painted.stale)
+      paintBookStale(painted.stale)
+      // Only the open tab is painted; the others catch up when opened.
+      if (panel === 'book') paintBook(market, painted.increments, painted.lastPrice)
+      else if (panel === 'trades') paintTrades(market, painted.increments)
       if (connectionLabel && connection !== shownConnection) {
         connectionLabel.textContent = connection
         connectionLabel.dataset.state = connection
@@ -240,11 +228,13 @@ export function startFrameLoop(feed: FeedChoice, faults?: FixtureFaults) {
       dirty = false
       domChanged = false
     }
+    // The depth chart repaints itself only when its data, size, theme or Market changed.
+    if (panel === 'depth' && palette) paintDepth(market, painted.increments, palette)
     paintStatusBar(metrics, time, statusPalette)
     if (!pulling) {
       pulling = true
       pulledAt = t0
-      worker.postMessage({ type: 'pull' } satisfies ToWorker)
+      worker.postMessage({ type: 'pull', wanted: { market, panel } } satisfies ToWorker)
     } else if (t0 - pulledAt > WORKER_TIMEOUT_MS) {
       restart()
     }

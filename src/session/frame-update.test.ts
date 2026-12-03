@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { applyEvent, createMarketState, type MarketEvent } from '../market/market-state.ts'
-import { createFrameUpdater } from './frame-update.ts'
+import { createFrameUpdater, type Wanted } from './frame-update.ts'
 
 let seq = 0
 function trade(market: 'BTC-USD' | 'ETH-USD', price: number, time: number): MarketEvent {
@@ -18,41 +18,63 @@ function trade(market: 'BTC-USD' | 'ETH-USD', price: number, time: number): Mark
   }
 }
 
+const TRADES: Wanted = { market: 'BTC-USD', panel: 'trades' }
+const DEPTH: Wanted = { market: 'BTC-USD', panel: 'depth' }
+
 describe('the Frame update', () => {
-  it('sends the new Trades and the last price of the Market that changed, and nothing for the other', () => {
+  it('while the Trades tab is open, sends each Market’s new Trades with their direction', () => {
+    const state = createMarketState()
+    const updater = createFrameUpdater()
+    applyEvent(state, trade('BTC-USD', 100, 1))
+    applyEvent(state, trade('BTC-USD', 99, 2))
+    applyEvent(state, trade('ETH-USD', 50, 3))
+    const update = updater.take(state, undefined, TRADES)
+    expect(update?.markets['BTC-USD']?.trades).toEqual([
+      { price: 100, size: 500, side: 'sell', time: 1, direction: 'up' },
+      { price: 99, size: 500, side: 'sell', time: 2, direction: 'down' },
+    ])
+    expect(update?.markets['ETH-USD']?.trades).toHaveLength(1)
+  })
+
+  it('sends no Trades while the Trades tab is closed, then the newest 40 when it opens', () => {
+    const state = createMarketState()
+    const updater = createFrameUpdater()
+    for (let i = 0; i < 100; i += 1) applyEvent(state, trade('ETH-USD', 1000 + i, i))
+    expect(updater.take(state)?.markets['ETH-USD']?.trades).toBeUndefined()
+    applyEvent(state, trade('ETH-USD', 2000, 100))
+    const trades = updater.take(state, undefined, TRADES)?.markets['ETH-USD']?.trades ?? []
+    expect(trades.map((t) => t.price)).toEqual([
+      ...Array.from({ length: 39 }, (_, i) => 1061 + i),
+      2000,
+    ])
+  })
+
+  it('sends the last price and nothing for the other Market', () => {
     const state = createMarketState()
     const updater = createFrameUpdater()
     applyEvent(state, trade('BTC-USD', 100, 1))
     applyEvent(state, trade('BTC-USD', 101, 2))
-    expect(updater.take(state)).toEqual({
-      markets: {
-        'BTC-USD': {
-          lastPrice: 101,
-          trades: [
-            { price: 100, size: 500, side: 'sell', time: 1 },
-            { price: 101, size: 500, side: 'sell', time: 2 },
-          ],
-        },
-      },
-    })
+    const update = updater.take(state)
+    expect(Object.keys(update?.markets ?? {})).toEqual(['BTC-USD'])
+    expect(update?.markets['BTC-USD']?.lastPrice).toBe(101)
   })
 
   it('is empty when nothing changed since the last Frame', () => {
     const state = createMarketState()
     const updater = createFrameUpdater()
     applyEvent(state, trade('ETH-USD', 100, 1))
-    updater.take(state)
-    expect(updater.take(state)).toBeNull()
+    updater.take(state, undefined, TRADES)
+    expect(updater.take(state, undefined, TRADES)).toBeNull()
   })
 
   it('sends only the Trades since the last Frame, never the ones already sent', () => {
     const state = createMarketState()
     const updater = createFrameUpdater()
     applyEvent(state, trade('ETH-USD', 100, 1))
-    updater.take(state)
+    updater.take(state, undefined, TRADES)
     applyEvent(state, trade('ETH-USD', 99, 2))
-    expect(updater.take(state)?.markets['ETH-USD']?.trades).toEqual([
-      { price: 99, size: 500, side: 'sell', time: 2 },
+    expect(updater.take(state, undefined, TRADES)?.markets['ETH-USD']?.trades).toEqual([
+      { price: 99, size: 500, side: 'sell', time: 2, direction: 'down' },
     ])
   })
 
@@ -68,19 +90,39 @@ describe('the Frame update', () => {
     applyEvent(state, { kind: 'connection', receivedAt: 0, state: 'live' })
     expect(updater.take(state)).toEqual({
       connection: 'live',
-      markets: { 'ETH-USD': { increments: { price: '0.01', size: '0.00000001' }, trades: [] } },
+      markets: { 'ETH-USD': { increments: { price: '0.01', size: '0.00000001' } } },
     })
     expect(updater.take(state)).toBeNull()
   })
 
-  it('after a long pause (a hidden tab) sends one update with only as many Trades as are kept', () => {
+  it('after a long pause (a hidden tab) sends one update with only the newest 40 Trades', () => {
     const state = createMarketState()
     const updater = createFrameUpdater()
     for (let i = 0; i < 5000; i += 1) applyEvent(state, trade('BTC-USD', 1000 + i, i))
-    const trades = updater.take(state)?.markets['BTC-USD']?.trades ?? []
-    expect(trades).toHaveLength(4096)
-    expect(trades.at(-1)).toEqual({ price: 5999, size: 500, side: 'sell', time: 4999 })
-    expect(updater.take(state)).toBeNull()
+    const trades = updater.take(state, undefined, TRADES)?.markets['BTC-USD']?.trades ?? []
+    expect(trades).toHaveLength(40)
+    expect(trades.at(-1)).toMatchObject({ price: 5999, time: 4999 })
+    expect(updater.take(state, undefined, TRADES)).toBeNull()
+  })
+
+  it('sends each Market’s Session stats whenever a Trade changes them, whichever tab is open', () => {
+    const state = createMarketState()
+    const updater = createFrameUpdater()
+    applyEvent(state, trade('ETH-USD', 100, 1))
+    applyEvent(state, trade('ETH-USD', 90, 2))
+    expect(updater.take(state)?.markets['ETH-USD']?.stats).toEqual({
+      open: 100,
+      high: 100,
+      low: 90,
+      volume: 1000,
+    })
+    applyEvent(state, trade('ETH-USD', 95, 3))
+    expect(updater.take(state)?.markets['ETH-USD']?.stats).toEqual({
+      open: 100,
+      high: 100,
+      low: 90,
+      volume: 1500,
+    })
   })
 
   it('sends the top 16 Levels of each side as rows, best first, the first time', () => {
@@ -143,6 +185,104 @@ describe('the Frame update', () => {
   })
 })
 
+describe('the Frame update’s depth', () => {
+  it('while the Depth tab is open, sends the chosen Market’s nearest 60 Levels a side with running totals', () => {
+    const state = createMarketState()
+    const updater = createFrameUpdater()
+    const bids: number[] = []
+    for (let i = 0; i < 70; i += 1) bids.push(1000 - i, 2)
+    applyEvent(state, book('BTC-USD', true, bids, [1001, 3, 1002, 1]))
+    applyEvent(state, book('ETH-USD', true, [10, 1], [11, 1]))
+    const update = updater.take(state, undefined, DEPTH)
+    const depth = update?.markets['BTC-USD']?.depth
+    expect(depth?.asks).toEqual([1001, 3, 1002, 4])
+    expect(depth?.bids).toHaveLength(120)
+    expect(depth?.bids.slice(-2)).toEqual([941, 120])
+    expect(update?.markets['ETH-USD']?.depth).toBeUndefined()
+  })
+
+  it('sends the depth again only when it changed, and not at all with another tab open', () => {
+    const state = createMarketState()
+    const updater = createFrameUpdater()
+    applyEvent(state, book('BTC-USD', true, [100, 1], [101, 1]))
+    expect(updater.take(state)?.markets['BTC-USD']?.depth).toBeUndefined()
+    expect(updater.take(state, undefined, DEPTH)?.markets['BTC-USD']?.depth).toEqual({
+      bids: [100, 1],
+      asks: [101, 1],
+    })
+    expect(updater.take(state, undefined, DEPTH)).toBeNull()
+    applyEvent(state, book('BTC-USD', false, [99, 4], []))
+    expect(updater.take(state, undefined, DEPTH)?.markets['BTC-USD']?.depth).toEqual({
+      bids: [100, 1, 99, 5],
+      asks: [101, 1],
+    })
+  })
+
+  it('sends the other Market’s whole depth at once when the Market is switched', () => {
+    const state = createMarketState()
+    const updater = createFrameUpdater()
+    applyEvent(state, book('ETH-USD', true, [10, 1], [11, 2]))
+    updater.take(state, undefined, DEPTH)
+    expect(
+      updater.take(state, undefined, { market: 'ETH-USD', panel: 'depth' })?.markets['ETH-USD']
+        ?.depth,
+    ).toEqual({ bids: [10, 1], asks: [11, 2] })
+  })
+})
+
+describe('the Frame update’s Candles', () => {
+  const T = Date.UTC(2026, 11, 3, 6, 48, 0)
+  const at = (price: number, time: number) => trade('BTC-USD', price, T + time)
+
+  it('sends the Candles appended since the last Frame plus the forming one, never the older ones', () => {
+    const state = createMarketState()
+    const updater = createFrameUpdater()
+    applyEvent(state, at(100, 100))
+    applyEvent(state, at(101, 1_100))
+    expect(updater.take(state)?.markets['BTC-USD']?.candles?.['1s']).toEqual([
+      { start: T, open: 100, high: 100, low: 100, close: 100, volume: 500 },
+      { start: T + 1000, open: 101, high: 101, low: 101, close: 101, volume: 500 },
+    ])
+    applyEvent(state, at(103, 1_900))
+    applyEvent(state, at(99, 2_200))
+    expect(updater.take(state)?.markets['BTC-USD']?.candles?.['1s']).toEqual([
+      { start: T + 1000, open: 101, high: 103, low: 101, close: 103, volume: 1000 },
+      { start: T + 2000, open: 99, high: 99, low: 99, close: 99, volume: 500 },
+    ])
+  })
+
+  it('sends only the Intervals whose Candles changed', () => {
+    const state = createMarketState()
+    const updater = createFrameUpdater()
+    applyEvent(state, at(100, 100))
+    updater.take(state)
+    applyEvent(state, {
+      kind: 'backfill',
+      receivedAt: 0,
+      market: 'BTC-USD',
+      candles: [{ start: T - 60_000, open: 90, high: 95, low: 85, close: 92, volume: 7 }],
+    })
+    const candles = updater.take(state)?.markets['BTC-USD']?.candles
+    expect(Object.keys(candles ?? {})).toEqual(['1m'])
+  })
+
+  it('resends a Candle a late Trade changed, from that Candle on', () => {
+    const state = createMarketState()
+    const updater = createFrameUpdater()
+    applyEvent(state, at(100, 100))
+    applyEvent(state, at(101, 1_100))
+    applyEvent(state, at(102, 2_100))
+    updater.take(state)
+    applyEvent(state, at(90, 900)) // late, into the first Candle
+    expect(
+      updater.take(state)?.markets['BTC-USD']?.candles?.['1s']?.map((c) => [c.start, c.low]),
+    ).toEqual([
+      [T, 90],
+      [T + 1000, 101],
+      [T + 2000, 102],
+    ])
+  })
+})
 function book(
   market: 'BTC-USD' | 'ETH-USD',
   snapshot: boolean,
@@ -161,8 +301,8 @@ describe('the Frame update, when the Books go Stale (ADR 0007)', () => {
     expect(updater.take(state)).toEqual({
       gaps: 1,
       markets: {
-        'BTC-USD': { stale: true, trades: [] },
-        'ETH-USD': { stale: true, trades: [] },
+        'BTC-USD': { stale: true },
+        'ETH-USD': { stale: true },
       },
     })
     applyEvent(state, { kind: 'stale', receivedAt: 0, reason: 'silence' })

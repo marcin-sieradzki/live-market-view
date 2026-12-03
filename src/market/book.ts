@@ -103,3 +103,19 @@ export function bestBid(book: Book): Level | null {
 export function bestAsk(book: Book): Level | null {
   return best(book.asks)
 }
+
+/**
+ * The nearest `n` Levels of a side as flat `[price, cumulative size, …]`, nearest the Spread
+ * first: what the depth chart draws.
+ */
+export function cumulativeLevels(side: BookSide, n: number): number[] {
+  const { prices, sizes } = side
+  const out: number[] = []
+  let total = 0
+  for (let i = prices.length - 1; i >= 0 && out.length < n * 2; i -= 1) {
+    const price = prices[i]!
+    total += sizes.get(price)!
+    out.push(price, total)
+  }
+  return out
+}

@@ -20,6 +20,16 @@ export type ConnectionState = 'connecting' | 'live' | 'reconnecting' | 'stale' |
  */
 export type StaleReason = 'gap' | 'silence' | 'closed' | 'restart'
 
+/** Open, high, low and close in ticks, volume in size units (ADR 0011); `start` in exchange ms. */
+export interface Candle {
+  start: number
+  open: number
+  high: number
+  low: number
+  close: number
+  volume: number
+}
+
 /** `seq` is the Feed's sequence number, carried so a skipped one can be found (ADR 0007). */
 export type MarketEvent =
   | {
@@ -36,6 +46,8 @@ export type MarketEvent =
       /** Exchange time, ms since the epoch (ADR 0013). */
       time: number
     }
+  /** 1m Candles from the exchange's REST API, filling the chart before this Session (ADR 0006). */
+  | { kind: 'backfill'; receivedAt: number; market: MarketId; candles: Candle[] }
   | {
       /** One Market's part of a `level2` message: a whole new Book, or the Levels that changed. */
       kind: 'book'

@@ -4,7 +4,7 @@ import { parseMessage } from '../feed/coinbase.ts'
 import { FALLBACK_INCREMENTS } from '../feed/increments.ts'
 import type { MarketEvent, MarketId } from '../feed/events.ts'
 import { bestAsk, bestBid, topLevels } from './book.ts'
-import { applyEvent, createMarketState } from './market-state.ts'
+import { applyEvent, createMarketState, depthOf } from './market-state.ts'
 
 /** The saved Coinbase messages, as the feed adapter turns them into events. */
 const saved = samples
@@ -120,5 +120,26 @@ describe('the Book', () => {
     expect(topLevels(state.markets['ETH-USD'].book.bids, 7).map((l) => l.price)).toEqual([
       10000, 9998, 9996, 9994, 9992, 9990, 9989,
     ])
+  })
+})
+
+describe('the depth of the Book', () => {
+  it('adds up each side outward from the Spread, nearest Level first, as far as asked', () => {
+    const state = createMarketState()
+    applyEvent(
+      state,
+      book('BTC-USD', true, [98, 3, 100, 1, 99, 2, 97, 4], [101, 5, 103, 1, 102, 2]),
+    )
+    expect(depthOf(state, 'BTC-USD', 3)).toEqual({
+      bids: [100, 1, 99, 3, 98, 6],
+      asks: [101, 5, 102, 7, 103, 8],
+    })
+  })
+
+  it('stops where a side runs out of Levels, and is empty for an empty Book', () => {
+    const state = createMarketState()
+    applyEvent(state, book('ETH-USD', true, [50, 2], []))
+    expect(depthOf(state, 'ETH-USD', 60)).toEqual({ bids: [50, 2], asks: [] })
+    expect(depthOf(state, 'BTC-USD', 60)).toEqual({ bids: [], asks: [] })
   })
 })

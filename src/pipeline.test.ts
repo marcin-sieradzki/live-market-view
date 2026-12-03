@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import fixture from '../fixtures/coinbase-60s.ndjson?raw'
+import candlesFixture from '../fixtures/coinbase-candles-1m.json?raw'
+import { BACKFILL_PAGES, loadBackfill } from './feed/backfill.ts'
 import { parseMessage } from './feed/coinbase.ts'
 import { startFeed } from './feed/feed.ts'
-import { connectFixture, type Schedule } from './feed/fixture.ts'
+import { connectFixture, fixtureExchange, type Schedule } from './feed/fixture.ts'
 import { FALLBACK_INCREMENTS } from './feed/increments.ts'
 import { bestAsk, bestBid, topLevels } from './market/book.ts'
 import { applyEvent, createMarketState } from './market/market-state.ts'
@@ -44,10 +46,10 @@ describe('the fixture Recording, from the Feed through the Session', () => {
     }
     const last = { 'BTC-USD': 0, 'ETH-USD': 0 }
     const pull = () => {
-      const update = session.takeFrameUpdate()
+      const update = session.takeFrameUpdate({ market: 'BTC-USD', panel: 'trades' })
       for (const market of ['BTC-USD', 'ETH-USD'] as const) {
         const change = update?.markets[market]
-        counts[market] += change?.trades.length ?? 0
+        counts[market] += change?.trades?.length ?? 0
         if (change?.lastPrice !== undefined) last[market] = change.lastPrice
         for (const side of ['bids', 'asks'] as const) {
           for (const r of change?.book?.[side] ?? []) rows[market][side][r.row] = [r.price, r.size]
@@ -78,5 +80,29 @@ describe('the fixture Recording, from the Feed through the Session', () => {
       expect(rows[market].bids).toEqual(topLevels(bids, 16).map((l) => [l.price, l.size]))
       expect(rows[market].asks).toEqual(topLevels(asks, 16).map((l) => [l.price, l.size]))
     }
+  })
+})
+
+describe('the fixture backfill, from the Exchange API stand-in through the Session', () => {
+  it('opens the chart with thousands of 1m Candles, sent once, oldest first', async () => {
+    const session = createSession()
+    await Promise.all(
+      (['BTC-USD', 'ETH-USD'] as const).map((market) =>
+        loadBackfill({
+          market,
+          increments: FALLBACK_INCREMENTS[market],
+          pages: BACKFILL_PAGES,
+          fetcher: fixtureExchange(candlesFixture),
+          now: () => 0,
+          onEvent: session.receive,
+        }),
+      ),
+    )
+    const btc = session.takeFrameUpdate()?.markets['BTC-USD']?.candles?.['1m'] ?? []
+    // The fixture holds 3,000 rows per Market, newest at 06:48 closing at 56,962.43.
+    expect(btc).toHaveLength(3000)
+    expect(btc.at(-1)).toMatchObject({ start: Date.UTC(2026, 11, 3, 6, 48), close: 5696243 })
+    expect(btc[0]?.start).toBe(Date.UTC(2026, 11, 3, 6, 48) - 2999 * 60_000)
+    expect(session.takeFrameUpdate()).toBeNull()
   })
 })

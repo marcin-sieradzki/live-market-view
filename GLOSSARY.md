@@ -29,6 +29,9 @@ _Avoid_: fill, tick
 Open, high, low, close and volume of the Trades in one Interval.
 _Avoid_: bar, kline
 
+**Session stats**:
+Open, high, low and volume of a Market's Trades since the Session began, shown in the top bar.
+
 **Interval**:
 The length of time one Candle covers: 1s, 5s, 30s or 1m.
 _Avoid_: timeframe, resolution
@@ -45,7 +48,7 @@ A missing message in the Feed, detected by its sequence number. A Gap makes the 
 The state of a Book that may be wrong because of a Gap or a lost connection, until it is rebuilt from a fresh snapshot.
 
 **Connection state**:
-Live, reconnecting, stale or offline, as shown in the top bar.
+Connecting, live, stale, reconnecting or offline, as shown in the top bar.
 
 ### Recording and replay
 
