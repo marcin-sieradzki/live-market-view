@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Increments } from '../session/protocol.ts'
-import { describeNews, describeReply } from './trading-news.ts'
+import { describeAway, describeNews, describeReply } from './trading-news.ts'
 
 const steps: Increments = { price: '0.01', size: '0.00000001' }
 const USD = 1_000_000
@@ -139,5 +139,63 @@ describe('what a toast and the live region say about the Paper account (ADR 0017
         steps,
       ),
     ).toBeNull()
+  })
+})
+
+describe('what the account did while the tab was closed, told once on load (ADR 0017)', () => {
+  it('sums up every caught-up event in one toast and one announcement, prices left unsaid', () => {
+    const told = describeAway(
+      [
+        {
+          at: 0,
+          reason: 'stop-loss',
+          market: 'BTC-USD',
+          side: 'long',
+          size: 1_000_000,
+          price: 5_690_000,
+          fee: 280_000,
+          realised: -2_500_000,
+          returned: 0,
+        },
+        {
+          at: 60_000,
+          filled: true,
+          reason: 'limit',
+          order: 2,
+          market: 'ETH-USD',
+          side: 'sell',
+          size: 1_000_000,
+          price: 159_000,
+          notional: 0,
+          fee: 0,
+          levels: 0,
+        },
+      ],
+      () => steps,
+    )
+    expect(told).toEqual({
+      title: 'While you were away',
+      body: 'Stop-loss hit on BTC-USD at 56,900.00, P&L -$2.50. Limit Order filled on ETH-USD at 1,590.00.',
+      tone: 'down',
+      said: 'While you were away: Stop-loss hit on BTC-USD, P&L -$2.50. Limit Order filled on ETH-USD.',
+    })
+  })
+
+  it('takes the Liquidation’s tone when there was one', () => {
+    const liquidation = {
+      at: 0,
+      reason: 'liquidation',
+      market: 'BTC-USD',
+      side: 'long',
+      size: 1,
+      price: 1,
+      fee: 0,
+      realised: 0,
+      returned: 0,
+    } as const
+    expect(describeAway([liquidation], () => null)).toMatchObject({
+      tone: 'warn',
+      body: 'Liquidated on BTC-USD, P&L $0.00.',
+    })
   })
 })

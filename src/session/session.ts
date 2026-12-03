@@ -19,6 +19,7 @@ import {
   createFrameUpdater,
   type AccountView,
   type FrameUpdate,
+  type News,
   type SessionClock,
   type Wanted,
 } from './frame-update.ts'
@@ -77,8 +78,8 @@ export interface PaperDesk {
    * changes liquidate here (ADR 0017).
    */
   apply(event: MarketEvent, live: MarketState): AccountEvent[]
-  /** What `apply` did since the last call, oldest first; each event is given once. */
-  news(): AccountEvent[]
+  /** What catch-up and `apply` did since the last call, oldest first; each event given once. */
+  news(): News[]
 }
 
 export interface SessionOptions {

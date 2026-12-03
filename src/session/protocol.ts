@@ -23,6 +23,7 @@ export type {
   FrameStats,
   FrameUpdate,
   MarketChange,
+  News,
   Panel,
   SessionClock,
   Wanted,

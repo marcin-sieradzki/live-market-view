@@ -1,8 +1,8 @@
 import type {
-  AccountEvent,
   AccountView,
   Increments,
   MarketId,
+  News,
   PaperResult,
   TicketEstimate,
   ToWorker,
@@ -39,7 +39,7 @@ export const trading = {
   estimate: null as TicketEstimate | null,
   markets: null as Record<MarketId, { increments: Increments | null }> | null,
   /** What the account did by itself, from Frame updates, until the trading chunk tells it. */
-  news: [] as AccountEvent[],
+  news: [] as News[],
   post: null as ((message: ToWorker) => void) | null,
   view: null as TradingView | null,
 }

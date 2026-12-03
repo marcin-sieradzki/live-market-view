@@ -3,6 +3,7 @@ import type {
   FilledResult,
   Increments,
   MarketId,
+  News,
   PaperCommand,
   PaperResult,
 } from '../session/protocol.ts'
@@ -96,5 +97,34 @@ export function describeReply(
     said: closed
       ? `${result.market} Position closed: ${lower(did)}.`
       : `Order filled: ${lower(did)}.`,
+  }
+}
+
+/**
+ * Everything caught up from the time the tab was closed, as one toast and one announcement
+ * rather than one each: what happened on which Market, and the money it made or lost.
+ */
+export function describeAway(
+  events: readonly News[],
+  stepsFor: (market: MarketId) => Increments | null,
+): Told {
+  const shown: string[] = []
+  const said: string[] = []
+  let tone: Told['tone'] = 'up'
+  for (const event of events) {
+    const what = event.reason === 'limit' ? 'Limit Order filled' : TITLE[event.reason]
+    const steps = stepsFor(event.market)
+    const at = steps ? ` at ${formatUnits(event.price, steps.price)}` : ''
+    const pnl = event.reason === 'limit' ? '' : `, P&L ${formatMoney(event.realised, true)}`
+    shown.push(`${what} on ${event.market}${at}${pnl}.`)
+    said.push(`${what} on ${event.market}${pnl}.`)
+    if (event.reason === 'liquidation') tone = 'warn'
+    else if (event.reason === 'stop-loss' && tone === 'up') tone = 'down'
+  }
+  return {
+    title: 'While you were away',
+    body: shown.join(' '),
+    tone,
+    said: `While you were away: ${said.join(' ')}`,
   }
 }

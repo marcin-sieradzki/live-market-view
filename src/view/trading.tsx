@@ -8,21 +8,27 @@ import { abandonPaper, settlePaper } from './paper-commands.ts'
 import { trading } from './trading-bridge.ts'
 import { announce } from './frame-loop.ts'
 import { chartLines, paintLines, readLineColours, type LineColours } from './trading-lines.ts'
-import { describeNews, describeReply } from './trading-news.ts'
+import { describeAway, describeNews, describeReply } from './trading-news.ts'
 import { accountMoved, showToast, Toasts } from './trading-toasts.tsx'
 import type { AccountView, MarketId } from '../session/protocol.ts'
 import type { Palette } from './palette.ts'
 import type { ChartLine } from './trading-lines.ts'
 
-/** Toasts for what the account did by itself; returns what the live region should say. */
+/**
+ * Toasts for what the account did by itself; returns what the live region should say. What was
+ * caught up from the time the tab was closed is told once, as a summary.
+ */
 function tell(): string[] {
   const news = trading.news.splice(0)
-  if (news.length > 0) accountMoved()
-  return news.map((event) => {
-    const told = describeNews(event, incrementsFor(event.market))
-    showToast(told)
-    return told.said
-  })
+  if (news.length === 0) return []
+  accountMoved()
+  const away = news.filter((event) => event.at !== undefined)
+  const told = news
+    .filter((event) => event.at === undefined)
+    .map((event) => describeNews(event, incrementsFor(event.market)))
+  if (away.length > 0) told.unshift(describeAway(away, incrementsFor))
+  for (const one of told) showToast(one)
+  return told.map((one) => one.said)
 }
 
 // The lines are worked out again only when the account, Market or increments change.

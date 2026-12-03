@@ -1,4 +1,4 @@
-import type { MarketState } from '../market/market-state.ts'
+import { MARKETS, type MarketId, type MarketState } from '../market/market-state.ts'
 import {
   applyMarketEvent,
   cancelOrder,
@@ -9,9 +9,10 @@ import {
   placeMarketOrder,
   setExits,
   valueAccount,
-  type AccountEvent,
   type PaperAccount,
 } from '../market/paper-account.ts'
+import { catchUp, type CandleHistory, type CaughtUp } from '../market/paper-catch-up.ts'
+import type { News } from './frame-update.ts'
 import { restoreAccount, saveAccount } from './saved-account.ts'
 import type { PaperCommand, PaperDesk } from './session.ts'
 
@@ -26,7 +27,15 @@ export interface PaperDeskOptions {
   /** Null when the browser gives no storage: the account then lives in memory and says so. */
   storage: AccountStorage | null
   now?: () => number
+  /**
+   * A Market's 1-minute Candles from `from` to `to` (wall times, ms), for catching up the time the
+   * tab was closed; left out, nothing is caught up.
+   */
+  candles?: (market: MarketId, from: number, to: number) => Promise<CandleHistory>
 }
+
+/** While something is open, the account is saved at least this often, so the save time says when the tab last watched it. */
+const HEARTBEAT = 60_000
 
 /**
  * The worker's trading chunk (ADR 0017): the Paper account behind the Session's desk, read from
@@ -37,18 +46,23 @@ export interface PaperDeskOptions {
 export async function createPaperDesk({
   storage,
   now = Date.now,
-}: PaperDeskOptions): Promise<PaperDesk & { saving(): Promise<void> }> {
+  candles,
+}: PaperDeskOptions): Promise<
+  PaperDesk & { saving(): Promise<void>; caughtUp: readonly CaughtUp[] }
+> {
   let account: PaperAccount = createPaperAccount()
-  /** What the account did by itself since the Session last asked, for toasts and announcements. */
-  let news: AccountEvent[] = []
+  let savedAt = 0
   let kept = storage
   if (kept) {
     try {
-      account = restoreAccount(await kept.load())?.account ?? account
+      const restored = restoreAccount(await kept.load())
+      if (restored) ({ account, savedAt } = restored)
     } catch {
       kept = null
     }
   }
+  const open = (market: MarketId) =>
+    account.positions[market] !== undefined || account.orders.some((o) => o.market === market)
 
   // One write at a time; changes made while one is in flight are written together after it.
   let dirty = false
@@ -57,7 +71,8 @@ export async function createPaperDesk({
     while (dirty && kept) {
       dirty = false
       try {
-        await to.save(saveAccount(account, now()))
+        savedAt = now()
+        await to.save(saveAccount(account, savedAt))
       } catch {
         kept = null
       }
@@ -70,6 +85,26 @@ export async function createPaperDesk({
     dirty = true
     writing ??= write(kept)
   }
+
+  // The time since the last save, caught up from 1-minute Candles before the account goes live.
+  let caughtUp: CaughtUp[] = []
+  const markets = MARKETS.filter(open)
+  if (candles && savedAt > 0 && markets.length > 0) {
+    const to = now()
+    const history: Partial<Record<MarketId, CandleHistory>> = {}
+    await Promise.all(
+      markets.map(async (market) => {
+        history[market] = await candles(market, savedAt, to)
+      }),
+    )
+    caughtUp = catchUp(account, history, savedAt)
+    if (caughtUp.length > 0) changed()
+  }
+  /**
+   * What the account did by itself since the Session last asked, for toasts and announcements:
+   * first what was caught up (each with its `at`), then what live events did.
+   */
+  let news: News[] = [...caughtUp]
 
   const run = (command: Exclude<PaperCommand, { do: 'exits' }>, live: MarketState) => {
     switch (command.do) {
@@ -109,7 +144,8 @@ export async function createPaperDesk({
     },
     apply(event, live) {
       const happened = applyMarketEvent(account, live, event)
-      if (happened.length > 0) changed()
+      const stale = now() - savedAt >= HEARTBEAT && MARKETS.some(open)
+      if (happened.length > 0 || stale) changed()
       news.push(...happened)
       return happened
     },
@@ -128,6 +164,8 @@ export async function createPaperDesk({
       const value = valueAccount(account, live)
       return kept ? value : { ...value, inMemory: true }
     },
+    /** What the account did while the tab was closed, caught up from Candles on load. */
+    caughtUp,
     /** Resolves once every change so far is written (or storage has failed). */
     saving: () => writing ?? Promise.resolve(),
   }

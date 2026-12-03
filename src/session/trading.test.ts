@@ -5,6 +5,7 @@ import {
   type MarketEvent,
   type MarketState,
 } from '../market/market-state.ts'
+import type { MarketId } from '../market/market-state.ts'
 import { createPaperDesk, type AccountStorage } from './trading.ts'
 
 /** Money is in millionths of a dollar. */
@@ -331,5 +332,112 @@ describe('limit Orders kept across reloads (ADR 0017)', () => {
     await reloaded.saving()
     expect(storage.writes).toBeGreaterThan(writes)
     expect(storage.saved).toMatchObject({ account: { orders: [], nextOrderId: 3 } })
+  })
+})
+
+describe('catching up the time the tab was closed (ADR 0017)', () => {
+  const MINUTE = 60_000
+  const SAVED = Date.UTC(2026, 11, 3, 6)
+  const increments = { price: '0.01', size: '0.00000001' }
+  /** A long of one BTC bought at 100.00 with a Stop-loss at 95.00, saved at SAVED. */
+  const saved = {
+    version: 1,
+    savedAt: SAVED,
+    account: {
+      balance: usd(9_899.95),
+      positions: {
+        'BTC-USD': {
+          side: 'long',
+          size: BTC,
+          cost: usd(100),
+          margin: usd(100),
+          leverage: 1,
+          takeProfit: null,
+          stopLoss: 9500,
+        },
+      },
+      orders: [],
+      nextOrderId: 1,
+    },
+  }
+  /** Candles where every BTC-USD minute after the save traded between `low` and 100.00 (ticks). */
+  function exchange(low: number) {
+    const asked: [string, number, number][] = []
+    const candles = async (market: MarketId, from: number, to: number) => {
+      asked.push([market, from, to])
+      const start = from + MINUTE
+      return {
+        increments,
+        candles: [{ start, open: 10000, high: 10000, low, close: 9900, volume: 1 }],
+      }
+    }
+    return { asked, candles }
+  }
+
+  it('fills a Stop-loss a Candle crossed while the tab was closed, and saves the result', async () => {
+    const storage = memoryStorage(saved)
+    const { asked, candles } = exchange(9400)
+    const desk = await createPaperDesk({ storage, now: () => SAVED + 10 * MINUTE, candles })
+    expect(asked).toEqual([['BTC-USD', SAVED, SAVED + 10 * MINUTE]])
+    expect(desk.caughtUp).toMatchObject([
+      { reason: 'stop-loss', market: 'BTC-USD', price: 9500, at: SAVED + MINUTE },
+    ])
+    expect(desk.value(liveBook()).positions).toEqual([])
+    await desk.saving()
+    expect(storage.saved).toMatchObject({
+      savedAt: SAVED + 10 * MINUTE,
+      account: { positions: {} },
+    })
+  })
+
+  it('tells what was caught up once, as news marked with its Candle, before any live news', async () => {
+    const { candles } = exchange(9400)
+    const desk = await createPaperDesk({
+      storage: memoryStorage(saved),
+      now: () => SAVED + 10 * MINUTE,
+      candles,
+    })
+    expect(desk.news()).toMatchObject([{ reason: 'stop-loss', at: SAVED + MINUTE }])
+    expect(desk.news()).toEqual([])
+  })
+
+  it('keeps the Position when no Candle reached its prices', async () => {
+    const { candles } = exchange(9600)
+    const desk = await createPaperDesk({
+      storage: memoryStorage(saved),
+      now: () => SAVED + 10 * MINUTE,
+      candles,
+    })
+    expect(desk.caughtUp).toEqual([])
+    expect(desk.value(liveBook()).positions).toMatchObject([{ size: BTC, stopLoss: 9500 }])
+  })
+
+  it('asks for no Candles when nothing is open', async () => {
+    const { asked, candles } = exchange(9400)
+    await createPaperDesk({
+      storage: memoryStorage({ ...saved, account: { balance: usd(10_000) } }),
+      candles,
+    })
+    expect(asked).toEqual([])
+  })
+
+  it('saves at least once a minute while live events arrive and something is open', async () => {
+    const storage = memoryStorage(saved)
+    let clock = SAVED + MINUTE
+    const desk = await createPaperDesk({ storage, now: () => clock })
+    const live = liveBook()
+    const quiet = { ...trade, price: 9990 }
+    desk.apply(quiet, live)
+    await desk.saving()
+    const writes = storage.writes
+    clock += 30_000
+    desk.apply(quiet, live)
+    await desk.saving()
+    expect(storage.writes).toBe(writes)
+    clock += 30_000
+    desk.apply(quiet, live)
+    await desk.saving()
+    expect(storage.writes).toBe(writes + 1)
+    expect(storage.saved).toMatchObject({ savedAt: clock })
   })
 })
