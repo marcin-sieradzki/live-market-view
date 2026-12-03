@@ -472,6 +472,30 @@ describe('catching up the time the tab was closed (ADR 0017)', () => {
     expect(desk.value(liveBook()).positions).toMatchObject([{ size: BTC, stopLoss: 9500 }])
   })
 
+  it('keeps the save time at the last Candle it got when the Exchange did not give them all, and says so once', async () => {
+    const storage = memoryStorage(saved)
+    let clock = SAVED + 10 * MINUTE
+    const candles = async () => ({
+      increments,
+      candles: [
+        { start: SAVED + MINUTE, open: 10000, high: 10000, low: 9600, close: 9900, volume: 1 },
+      ],
+      complete: false,
+    })
+    const desk = await createPaperDesk({ storage, now: () => clock, candles })
+    expect(desk.news()).toEqual([
+      { reason: 'incomplete', markets: ['BTC-USD'], at: SAVED + 10 * MINUTE },
+    ])
+    expect(desk.news()).toEqual([])
+    // Live saves, the heartbeat among them, keep the time catch-up got to: the next load
+    // fetches the rest again.
+    clock += 2 * MINUTE
+    desk.apply({ ...trade, price: 9990 }, liveBook())
+    await desk.saving()
+    expect(storage.writes).toBeGreaterThan(0)
+    expect(storage.saved).toMatchObject({ savedAt: SAVED + 2 * MINUTE })
+  })
+
   it('asks for no Candles when nothing is open', async () => {
     const { asked, candles } = exchange(9400)
     await createPaperDesk({

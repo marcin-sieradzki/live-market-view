@@ -202,4 +202,14 @@ describe('what the account did while the tab was closed, told once on load (ADR 
       body: 'Liquidated on BTC-USD, P&L $0.00.',
     })
   })
+
+  it('says once when catch-up did not get every Candle, and that it will try again', () => {
+    const told = describeAway([{ reason: 'incomplete', markets: ['ETH-USD'], at: 0 }], () => steps)
+    expect(told).toEqual({
+      title: 'While you were away',
+      body: 'Catch-up is incomplete on ETH-USD: the Exchange did not give every Candle. It will try again on the next load.',
+      tone: 'warn',
+      said: 'While you were away: Catch-up is incomplete on ETH-USD: the Exchange did not give every Candle. It will try again on the next load.',
+    })
+  })
 })

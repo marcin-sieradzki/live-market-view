@@ -31,8 +31,14 @@ export interface PaperDeskOptions {
    * A Market's 1-minute Candles from `from` to `to` (wall times, ms), for catching up the time the
    * tab was closed; left out, nothing is caught up.
    */
-  candles?: (market: MarketId, from: number, to: number) => Promise<CandleHistory>
+  candles?: (
+    market: MarketId,
+    from: number,
+    to: number,
+  ) => Promise<CandleHistory & { complete?: boolean }>
 }
+
+const MINUTE = 60_000
 
 /** While something is open, the account is saved at least this often, so the save time says when the tab last watched it. */
 const HEARTBEAT = 60_000
@@ -52,11 +58,19 @@ export async function createPaperDesk({
 > {
   let account: PaperAccount = createPaperAccount()
   let savedAt = 0
+  /** Wall time of the last write, for the heartbeat. */
+  let wroteAt = 0
+  /**
+   * Set when catch-up did not get every Candle: the time it got to, saved as the save time until
+   * a Reset, so the next load catches up from there again.
+   */
+  let caughtUpTo: number | null = null
   let kept = storage
   if (kept) {
     try {
       const restored = restoreAccount(await kept.load())
       if (restored) ({ account, savedAt } = restored)
+      wroteAt = savedAt
     } catch {
       kept = null
     }
@@ -71,7 +85,8 @@ export async function createPaperDesk({
     while (dirty && kept) {
       dirty = false
       try {
-        savedAt = now()
+        wroteAt = now()
+        savedAt = caughtUpTo ?? wroteAt
         await to.save(saveAccount(account, savedAt))
       } catch {
         kept = null
@@ -88,13 +103,21 @@ export async function createPaperDesk({
 
   // The time since the last save, caught up from 1-minute Candles before the account goes live.
   let caughtUp: CaughtUp[] = []
+  const incomplete: MarketId[] = []
   const markets = MARKETS.filter(open)
+  const to = now()
   if (candles && savedAt > 0 && markets.length > 0) {
-    const to = now()
     const history: Partial<Record<MarketId, CandleHistory>> = {}
     await Promise.all(
       markets.map(async (market) => {
-        history[market] = await candles(market, savedAt, to)
+        const got = await candles(market, savedAt, to)
+        history[market] = got
+        if (got.complete !== false) return
+        // Up to the end of the last Candle it got, or the save when it got none.
+        incomplete.push(market)
+        const last = got.candles.at(-1)
+        const reached = last ? last.start + MINUTE : savedAt
+        caughtUpTo = Math.min(caughtUpTo ?? reached, reached)
       }),
     )
     caughtUp = catchUp(account, history, savedAt)
@@ -102,9 +125,11 @@ export async function createPaperDesk({
   }
   /**
    * What the account did by itself since the Session last asked, for toasts and announcements:
-   * first what was caught up (each with its `at`), then what live events did.
+   * first what was caught up (each with its `at`) and whether catch-up fell short, then what
+   * live events did.
    */
   let news: News[] = [...caughtUp]
+  if (incomplete.length > 0) news.push({ reason: 'incomplete', markets: incomplete, at: to })
 
   const run = (command: Exclude<PaperCommand, { do: 'exits' }>, live: MarketState) => {
     switch (command.do) {
@@ -149,7 +174,7 @@ export async function createPaperDesk({
     },
     apply(event, live) {
       const happened = applyMarketEvent(account, live, event)
-      const stale = now() - savedAt >= HEARTBEAT && MARKETS.some(open)
+      const stale = now() - wroteAt >= HEARTBEAT && MARKETS.some(open)
       if (happened.length > 0 || stale) changed()
       news.push(...happened)
       return happened
@@ -163,6 +188,8 @@ export async function createPaperDesk({
     reset() {
       account = createPaperAccount()
       news = []
+      // Nothing is left to catch up on.
+      caughtUpTo = null
       changed()
     },
     value(live) {

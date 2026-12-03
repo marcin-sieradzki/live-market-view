@@ -26,7 +26,16 @@ import type { AccountEvent, AccountValue, TicketEstimate } from '../market/paper
  * Something the Paper account did by itself; `at` (the start of its 1-minute Candle) marks one
  * caught up from the time the tab was closed (ADR 0017).
  */
-export type News = AccountEvent & { at?: number }
+/** Catch-up did not get every Candle it asked for on these Markets; the next load tries again. */
+export interface CatchUpIncomplete {
+  reason: 'incomplete'
+  markets: MarketId[]
+  /** When the account loaded, ms since the epoch: told with what was caught up. */
+  at: number
+}
+
+/** What the account did by itself: with `at`, while the tab was closed (caught up on load). */
+export type News = (AccountEvent & { at?: number }) | CatchUpIncomplete
 
 /** The Paper account as the view gets it: `inMemory` when the browser gives it no storage. */
 export type AccountView = AccountValue & { inMemory?: true }

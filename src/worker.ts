@@ -59,7 +59,7 @@ const loadPaper = () => {
               to,
               fetcher,
             })
-            return { increments: increments[market], candles: got.candles }
+            return { increments: increments[market], ...got }
           },
         }),
       ),

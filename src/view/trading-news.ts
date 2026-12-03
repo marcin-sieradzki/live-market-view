@@ -116,6 +116,13 @@ export function describeAway(
   const said: string[] = []
   let tone: Told['tone'] = 'up'
   for (const event of events) {
+    if (event.reason === 'incomplete') {
+      const text = `Catch-up is incomplete on ${event.markets.join(' and ')}: the Exchange did not give every Candle. It will try again on the next load.`
+      shown.push(text)
+      said.push(text)
+      tone = 'warn'
+      continue
+    }
     const what = event.reason === 'limit' ? 'Limit Order filled' : TITLE[event.reason]
     const steps = stepsFor(event.market)
     const at = steps ? ` at ${formatUnits(event.price, steps.price)}` : ''

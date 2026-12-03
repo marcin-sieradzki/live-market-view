@@ -12,7 +12,7 @@ import { announce } from './frame-loop.ts'
 import { chartLines, paintLines, readLineColours, type LineColours } from './trading-lines.ts'
 import { describeAway, describeNews, describeReply } from './trading-news.ts'
 import { accountMoved, showToast, Toasts } from './trading-toasts.tsx'
-import type { AccountView, MarketId } from '../session/protocol.ts'
+import type { AccountEvent, AccountView, MarketId } from '../session/protocol.ts'
 import type { Palette } from './palette.ts'
 import type { ChartLine } from './trading-lines.ts'
 
@@ -26,7 +26,7 @@ function tell(): string[] {
   accountMoved()
   const away = news.filter((event) => event.at !== undefined)
   const told = news
-    .filter((event) => event.at === undefined)
+    .filter((event): event is AccountEvent => event.at === undefined)
     .map((event) => describeNews(event, incrementsFor(event.market)))
   if (away.length > 0) told.unshift(describeAway(away, incrementsFor))
   for (const one of told) showToast(one)
