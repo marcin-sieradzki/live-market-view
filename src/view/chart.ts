@@ -25,12 +25,14 @@ import {
   candleAt,
   createChartView,
   panBy,
+  pinch,
   rangeOf,
   reveal,
   showAll,
   zoomAt,
   type ChartView,
   type Extent,
+  type Fingers,
 } from './chart-view.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import type { Palette } from './palette.ts'
@@ -73,6 +75,10 @@ let pointer: { x: number; y: number } | null = null
 /** The Candle the keyboard's crosshair is on, by start time. */
 let keyStart: number | null = null
 let drag: { id: number; x: number; from: ChartView } | null = null
+/** Pointers pressed on the chart (a mouse button, or up to two fingers), by id: their x now. */
+const pressed = new Map<number, number>()
+/** Two fingers on the chart: where they were and the view when the pinch began. */
+let twoFingers: { ids: readonly [number, number]; at: Fingers; from: ChartView } | null = null
 /** What the last Frame showed, for turning pointer and key input into view changes. */
 let shown: { candles: readonly Candle[]; extent: Extent; plotW: number } | null = null
 
@@ -126,28 +132,56 @@ const point = (canvas: HTMLCanvasElement, e: PointerEvent | WheelEvent) => {
 
 function listen(canvas: HTMLCanvasElement, signal: AbortSignal): void {
   const options = { signal }
+  // One pointer pans; two fingers pinch. Each change in the pointers pressed starts the gesture
+  // again from the view as it is, so lifting a finger mid-pinch carries on as a pan.
+  const restart = () => {
+    const ids = [...pressed.keys()]
+    drag = null
+    twoFingers = null
+    if (ids.length === 1) drag = { id: ids[0]!, x: pressed.get(ids[0]!)!, from: view }
+    if (ids.length === 2) {
+      const pair = [ids[0]!, ids[1]!] as const
+      twoFingers = { ids: pair, at: [pressed.get(pair[0])!, pressed.get(pair[1])!], from: view }
+      pointer = null
+    }
+  }
   canvas.addEventListener(
     'pointerdown',
     (e) => {
-      if (drag || e.button !== 0) return
+      if (e.button !== 0 || pressed.size >= 2 || (pressed.size === 1 && e.pointerType === 'mouse'))
+        return
       canvas.setPointerCapture(e.pointerId)
-      drag = { id: e.pointerId, x: point(canvas, e).x, from: view }
+      pressed.set(e.pointerId, point(canvas, e).x)
+      restart()
     },
     options,
   )
   canvas.addEventListener(
     'pointermove',
     (e) => {
-      pointer = point(canvas, e)
+      const at = point(canvas, e)
       keyStart = null
+      if (pressed.has(e.pointerId)) pressed.set(e.pointerId, at.x)
+      if (twoFingers) {
+        const [a, b] = twoFingers.ids
+        if (shown) {
+          const to: Fingers = [pressed.get(a)!, pressed.get(b)!]
+          setView(pinch(twoFingers.from, shown.extent, shown.plotW, twoFingers.at, to))
+        }
+        return
+      }
+      pointer = at
       if (drag?.id === e.pointerId && shown) {
-        setView(panBy(drag.from, shown.extent, shown.plotW, pointer.x - drag.x))
+        setView(panBy(drag.from, shown.extent, shown.plotW, at.x - drag.x))
       }
     },
     options,
   )
   const end = (e: PointerEvent) => {
-    if (drag?.id === e.pointerId) drag = null
+    if (!pressed.delete(e.pointerId)) return
+    restart()
+    // A finger lifted off the glass leaves no crosshair behind.
+    if (e.pointerType !== 'mouse' && pressed.size === 0) pointer = null
   }
   canvas.addEventListener('pointerup', end, options)
   canvas.addEventListener('pointercancel', end, options)
@@ -209,6 +243,9 @@ export function attachBaseCanvas(element: HTMLCanvasElement | null): void {
   if (base) resize.unobserve(base)
   listening?.abort()
   listening = null
+  pressed.clear()
+  drag = null
+  twoFingers = null
   base = element
   resized = true
   if (element) {

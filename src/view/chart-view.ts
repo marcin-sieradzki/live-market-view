@@ -91,6 +91,33 @@ export function zoomAt(
   return ending(span, anchor + (1 - at) * span * e.interval, e)
 }
 
+/** Two fingers' x positions on the plot, in CSS pixels from its left edge. */
+export type Fingers = readonly [number, number]
+
+/**
+ * The view as two fingers moved from `from` to `to` show it, starting from `view`: the span scales
+ * by how much the gap between them changed, and the time under their first midpoint follows the
+ * midpoint, so one gesture both zooms and pans.
+ */
+export function pinch(
+  view: ChartView,
+  e: Extent,
+  plotW: number,
+  from: Fingers,
+  to: Fingers,
+): ChartView {
+  const gapFrom = Math.abs(from[1] - from[0])
+  const gapTo = Math.abs(to[1] - to[0])
+  const midFrom = (from[0] + from[1]) / 2
+  const midTo = (to[0] + to[1]) / 2
+  if (midFrom === midTo && gapFrom === gapTo) return view
+  const { start, slots } = rangeOf(view, e, plotW)
+  const scale = gapFrom > 0 && gapTo > 0 ? gapFrom / gapTo : 1
+  const span = Math.min(MAX_SPAN, Math.max(MIN_SPAN, slots * scale))
+  const anchor = start + (midFrom / plotW) * slots * e.interval
+  return ending(span, anchor + (1 - midTo / plotW) * span * e.interval, e)
+}
+
 /** Every Candle, from the oldest to Latest. */
 export function showAll(e: Extent): ChartView {
   const slots = (latestEnd(e) - e.oldest) / e.interval

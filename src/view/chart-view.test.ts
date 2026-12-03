@@ -5,6 +5,7 @@ import {
   candleAt,
   createChartView,
   panBy,
+  pinch,
   rangeOf,
   reveal,
   showAll,
@@ -98,5 +99,40 @@ describe('chart view', () => {
     expect(candleAt(range, MIN, W, 8.9)).toBe(3 * MIN)
     expect(candleAt(range, MIN, W, 9)).toBe(4 * MIN)
     expect(candleAt(range, MIN, W, 899)).toBe(102 * MIN)
+  })
+
+  it('pinch-zooms around the midpoint of two fingers spread twice as far apart', () => {
+    // Fingers at 400 and 500 (midpoint 450, minute 53) move to 350 and 550: the span halves.
+    const view = pinch(createChartView(), extent, W, [400, 500], [350, 550])
+    expect(view.follow).toBe(false)
+    expect(rangeOf(view, extent, W)).toEqual({ start: 28 * MIN, slots: 50 })
+  })
+
+  it('pans with two fingers by the distance their midpoint moved', () => {
+    const view = pinch(createChartView(), extent, W, [400, 500], [850, 950])
+    expect(rangeOf(view, extent, W)).toEqual({ start: -47 * MIN, slots: 100 })
+  })
+
+  it('keeps the time under the first midpoint under the new one while zooming and panning', () => {
+    // Minute 53 starts under x 450; spread around x 225 it sits there with half the span.
+    const view = pinch(createChartView(), extent, W, [400, 500], [125, 325])
+    expect(rangeOf(view, extent, W)).toEqual({ start: 40.5 * MIN, slots: 50 })
+  })
+
+  it('keeps following when a pinch leaves Latest in view', () => {
+    // Minute 97.4 sits under x 850; spread around x 790 the view would pass Latest, so it follows.
+    const view = pinch(createChartView(), extent, W, [800, 900], [690, 890])
+    expect(view.follow).toBe(true)
+    expect(rangeOf(view, extent, W)).toEqual({ start: 53 * MIN, slots: 50 })
+  })
+
+  it('pinches no further than the zoom limits', () => {
+    const view = pinch(createChartView(), extent, W, [449, 451], [0, 900])
+    expect(rangeOf(view, extent, W).slots).toBe(MIN_SPAN)
+  })
+
+  it('leaves the view as it was when the fingers have not moved', () => {
+    const view = createChartView()
+    expect(pinch(view, extent, W, [400, 500], [400, 500])).toBe(view)
   })
 })
