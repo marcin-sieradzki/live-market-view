@@ -5,16 +5,7 @@ import {
   type Increments,
   type MarketId,
 } from '../session/protocol.ts'
-import { formatUnits, formatUnitsTo } from './format.ts'
-
-const SIZE_PLACES = 4
-const SMALLEST = '<0.0001'
-
-/** A size to 4 places, never showing a Level that is there as 0. */
-function formatSize(units: number, increment: string): string {
-  const text = formatUnitsTo(units, increment, SIZE_PLACES)
-  return units > 0 && /^[0.,]+$/.test(text) ? SMALLEST : text
-}
+import { formatSize, formatUnits } from './format.ts'
 
 /** The rows the worker sent for one Market: flat `[price, size, …]`, row 0 nearest the Spread. */
 interface Rows {
@@ -180,4 +171,10 @@ export function paintBook(
     lastLabel.dataset.direction = direction[market]
     shownLast = shown
   }
+}
+
+/** The best bid and best ask of one Market's rows, in ticks; null for an empty side. */
+export function bestPrices(market: MarketId): { bid: number | null; ask: number | null } {
+  const { bids, asks } = rows[market]
+  return { bid: bids[1]! > 0 ? bids[0]! : null, ask: asks[1]! > 0 ? asks[0]! : null }
 }

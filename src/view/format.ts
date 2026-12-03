@@ -23,3 +23,9 @@ export function formatUnitsTo(units: number, increment: string, shown: number): 
   const rounded = Math.round((units * step) / 10 ** (decimals - shown))
   return formatUnits(rounded, shown === 0 ? '1' : '0.' + '1'.padStart(shown, '0'))
 }
+
+/** A size to 4 places, never showing a Level or Trade that is there as 0. */
+export function formatSize(units: number, increment: string): string {
+  const text = formatUnitsTo(units, increment, 4)
+  return units > 0 && /^[0.,]+$/.test(text) ? '<0.0001' : text
+}

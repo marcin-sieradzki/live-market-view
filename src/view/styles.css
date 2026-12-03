@@ -95,7 +95,7 @@ body {
 }
 
 /* The Book's depth bars grow from the right; the frame loop writes only --depth, 0 to 1, on each
-   row (ADR 0002). The heading's underline is the live accent, as on the selected tab. */
+   row (ADR 0002). */
 .book-asks {
   --bar: var(--downbar);
 }
@@ -114,7 +114,19 @@ body {
   );
 }
 
-.book-heading {
+/* The last-price pill tints in the direction of each new trade price; the frame loop writes only
+   --tint, 1 fading to 0, and data-tick. */
+.price-pill {
+  --tick: var(--up);
+  background-color: color-mix(in srgb, var(--tick) calc(var(--tint, 0) * 20%), var(--raise));
+}
+
+.price-pill[data-tick='down'] {
+  --tick: var(--down);
+}
+
+/* The selected side-panel tab is underlined with the live accent. */
+.side-tab[data-selected] {
   background: linear-gradient(90deg, var(--live-1), var(--live-2) 55%, var(--live-3)) bottom / 100%
     2px no-repeat;
 }

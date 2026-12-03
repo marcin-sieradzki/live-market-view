@@ -6,38 +6,34 @@ import {
   type FromWorker,
   type Increments,
   type MarketId,
+  type SessionStats,
   type ToWorker,
 } from '../session/protocol.ts'
-import { applyBookChange, paintBook } from './book-table.ts'
+import { applyBookChange, bestPrices, paintBook } from './book-table.ts'
+import { applyDepth, paintDepth } from './depth-chart.ts'
 import { createChart } from './chart.ts'
-import { formatUnits } from './format.ts'
 import { createFrameMetrics, recordFrame, watchLongFrames } from './metrics.ts'
 import { readPalette, type Palette } from './palette.ts'
 import { paintStatusBar, readStatusPalette, showCandlesDrawn } from './status-bar.ts'
+import { paintTopBar, topBarFading } from './top-bar.ts'
+import { applyTrades, paintTrades } from './trades-table.ts'
 import { useUi } from './ui-store.ts'
 
 interface Painted {
   increments: Increments | null
   lastPrice: number | null
+  stats: SessionStats
 }
 
 // The DOM the loop writes into, attached by the React shell through ref callbacks. The chart's
 // canvases are attached in chart.ts.
 let domChanged = true
 let connectionLabel: HTMLElement | null = null
-let priceLabel: HTMLElement | null = null
 let shownConnection = ''
-let shownPrice = ''
 
 export function attachConnectionLabel(element: HTMLElement | null): void {
   connectionLabel = element
   shownConnection = ''
-  domChanged = true
-}
-
-export function attachPriceLabel(element: HTMLElement | null): void {
-  priceLabel = element
-  shownPrice = ''
   domChanged = true
 }
 
@@ -50,7 +46,11 @@ export function startFrameLoop(feed: FeedChoice) {
   const worker = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' })
   const markets = {} as Record<MarketId, Painted>
   for (const market of MARKETS) {
-    markets[market] = { increments: null, lastPrice: null }
+    markets[market] = {
+      increments: null,
+      lastPrice: null,
+      stats: { open: null, high: null, low: null, volume: 0 },
+    }
   }
   const chart = createChart()
   let connection: ConnectionState = 'offline'
@@ -67,6 +67,7 @@ export function startFrameLoop(feed: FeedChoice) {
   let scriptMs = 0
   let paintedTheme: string | null = null
   let paintedMarket: MarketId | null = null
+  let paintedPanel = ''
 
   const apply = (update: FrameUpdate) => {
     if (update.connection) connection = update.connection
@@ -76,8 +77,11 @@ export function startFrameLoop(feed: FeedChoice) {
       const painted = markets[market]
       if (change.increments) painted.increments = change.increments
       if (change.lastPrice !== undefined) painted.lastPrice = change.lastPrice
+      if (change.stats) painted.stats = change.stats
       chart.apply(market, change)
       if (change.book) applyBookChange(market, change.book)
+      if (change.trades) applyTrades(market, change.trades)
+      if (change.depth) applyDepth(market, change.depth)
     }
     dirty = true
   }
@@ -100,15 +104,16 @@ export function startFrameLoop(feed: FeedChoice) {
     // This Frame's messages; the script time is the previous Frame's, measured at its end.
     recordFrame(metrics, time, scriptMs, messages)
     messages = 0
-    const { market, interval, theme } = useUi.getState()
+    const { market, interval, theme, panel } = useUi.getState()
     if (theme !== paintedTheme) {
       palette = readPalette(document.documentElement)
       statusPalette = readStatusPalette(document.documentElement)
       paintedTheme = theme
       dirty = true
     }
-    if (market !== paintedMarket) {
+    if (market !== paintedMarket || panel !== paintedPanel) {
       paintedMarket = market
+      paintedPanel = panel
       dirty = true
     }
     const painted = markets[market]
@@ -118,16 +123,15 @@ export function startFrameLoop(feed: FeedChoice) {
       chart.paint(market, interval, increment, palette, connection === 'live', performance.now())
       showCandlesDrawn(chart.visible(), chart.total(market, interval))
     }
+    const now = performance.now()
+    if (dirty || domChanged || topBarFading(now)) {
+      const best = bestPrices(market)
+      paintTopBar(market, painted.increments, painted.lastPrice, painted.stats, best, now)
+    }
     if (dirty || domChanged) {
-      const price =
-        painted.lastPrice !== null && painted.increments
-          ? formatUnits(painted.lastPrice, painted.increments.price)
-          : '—'
-      if (priceLabel && price !== shownPrice) {
-        priceLabel.textContent = price
-        shownPrice = price
-      }
-      paintBook(market, painted.increments, painted.lastPrice)
+      // Only the open tab is painted; the others catch up when opened.
+      if (panel === 'book') paintBook(market, painted.increments, painted.lastPrice)
+      else if (panel === 'trades') paintTrades(market, painted.increments)
       if (connectionLabel && connection !== shownConnection) {
         connectionLabel.textContent = connection
         connectionLabel.dataset.state = connection
@@ -136,10 +140,12 @@ export function startFrameLoop(feed: FeedChoice) {
       dirty = false
       domChanged = false
     }
+    // The depth chart repaints itself only when its data, size, theme or Market changed.
+    if (panel === 'depth' && palette) paintDepth(market, painted.increments, palette)
     paintStatusBar(metrics, time, statusPalette)
     if (!pulling) {
       pulling = true
-      worker.postMessage({ type: 'pull' } satisfies ToWorker)
+      worker.postMessage({ type: 'pull', wanted: { market, panel } } satisfies ToWorker)
     }
     scriptMs = performance.now() - t0 + applyMs
     applyMs = 0
