@@ -151,6 +151,10 @@ export function applyEvent(state: MarketState, event: MarketEvent): void {
       break
     case 'heartbeat':
       break
+    default: {
+      const unknown: never = event
+      throw new Error(`Market state cannot apply this event: ${JSON.stringify(unknown)}`)
+    }
   }
 }
 

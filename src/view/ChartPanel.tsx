@@ -27,13 +27,13 @@ function isInterval(value: string | null): value is Interval {
 
 function IntervalControl() {
   const interval = useUi((s) => s.interval)
-  const setInterval = useUi((s) => s.setInterval)
+  const chooseInterval = useUi((s) => s.setInterval)
   return (
     <SegmentedControl
       aria-label="Candle interval"
       value={interval}
       onValueChange={(value) => {
-        if (isInterval(value)) setInterval(value)
+        if (isInterval(value)) chooseInterval(value)
       }}
       className="rounded-[9px] border-hair bg-raise"
     >

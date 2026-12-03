@@ -146,6 +146,11 @@ function pushLevels(chunk: Chunk, pairs: readonly number[]): void {
   }
 }
 
+/** A new kind of market event must be given its place in the Recording before it compiles. */
+function unknownEvent(event: never): never {
+  throw new Error(`A Recording cannot hold this event: ${JSON.stringify(event)}`)
+}
+
 function append(chunk: Chunk, event: MarketEvent): void {
   const i = chunk.n
   chunk.kind = grown(chunk.kind, i + 1)
@@ -173,10 +178,17 @@ function append(chunk: Chunk, event: MarketEvent): void {
       chunk.bidEnd[i] = chunk.levels
       pushLevels(chunk, event.asks)
       break
-    default:
+    case 'backfill':
+    case 'heartbeat':
+    case 'increments':
+    case 'connection':
+    case 'stale':
       chunk.kind[i] = OTHER
       chunk.ref[i] = chunk.others.length
       chunk.others.push(event)
+      break
+    default:
+      unknownEvent(event)
   }
   chunk.levelEnd[i] = chunk.levels
   chunk.n = i + 1
@@ -204,8 +216,14 @@ export function record(recording: Recording, event: MarketEvent, live: MarketSta
     case 'backfill':
       recording.backfill.push(event)
       return
-    default:
+    case 'trade':
+    case 'book':
+    case 'connection':
+    case 'stale':
       append(chunks.at(-1)!, event)
+      return
+    default:
+      unknownEvent(event)
   }
 }
 
@@ -232,33 +250,41 @@ function decode(chunk: Chunk, i: number): MarketEvent {
   const from = i === 0 ? 0 : chunk.levelEnd[i - 1]!
   const receivedAt = chunk.receivedAt[i]!
   const id = chunk.ref[i]!
-  if (kind === TRADE_BUY || kind === TRADE_SELL) {
-    return {
-      kind: 'trade',
-      seq: 0,
-      receivedAt,
-      market,
-      tradeId: id,
-      price: priceAt(chunk, from),
-      size: sizeAt(chunk, from),
-      side: kind === TRADE_BUY ? 'buy' : 'sell',
-      time: receivedAt + chunk.time[i]!,
+  switch (kind) {
+    case TRADE_BUY:
+    case TRADE_SELL:
+      return {
+        kind: 'trade',
+        seq: 0,
+        receivedAt,
+        market,
+        tradeId: id,
+        price: priceAt(chunk, from),
+        size: sizeAt(chunk, from),
+        side: kind === TRADE_BUY ? 'buy' : 'sell',
+        time: receivedAt + chunk.time[i]!,
+      }
+    case BOOK_SNAPSHOT:
+    case BOOK_UPDATE: {
+      const pairs = (start: number, end: number) => {
+        const out: number[] = []
+        for (let l = start; l < end; l += 1) out.push(priceAt(chunk, l), sizeAt(chunk, l))
+        return out
+      }
+      const bidEnd = chunk.bidEnd[i]!
+      return {
+        kind: 'book',
+        seq: id,
+        receivedAt,
+        market,
+        snapshot: kind === BOOK_SNAPSHOT,
+        bids: pairs(from, bidEnd),
+        asks: pairs(bidEnd, chunk.levelEnd[i]!),
+      }
     }
-  }
-  const pairs = (start: number, end: number) => {
-    const out: number[] = []
-    for (let l = start; l < end; l += 1) out.push(priceAt(chunk, l), sizeAt(chunk, l))
-    return out
-  }
-  const bidEnd = chunk.bidEnd[i]!
-  return {
-    kind: 'book',
-    seq: id,
-    receivedAt,
-    market,
-    snapshot: kind === BOOK_SNAPSHOT,
-    bids: pairs(from, bidEnd),
-    asks: pairs(bidEnd, chunk.levelEnd[i]!),
+    default:
+      // Only a damaged or foreign file holds another code; loading it reports the error.
+      throw new Error(`Unknown event code ${kind} in Recording chunk ${chunk.id}.`)
   }
 }
 
