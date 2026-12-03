@@ -137,6 +137,10 @@ describe('Replay through the Session', () => {
     session.command({ do: 'speed', speed: 20 })
     session.takeFrameUpdate()
     at(64_000)
+    expect(session.takeFrameUpdate()?.clock).toMatchObject({
+      source: 'replay',
+      playhead: T0 + 60_000,
+    })
     const update = session.takeFrameUpdate()
     expect(update?.reset).toBe(true)
     expect(update?.clock?.source).toBe('live')
