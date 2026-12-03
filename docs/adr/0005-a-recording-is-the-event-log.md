@@ -10,3 +10,5 @@ The Recording is a rolling window of the last 5 minutes, held in memory only (Ma
 - A Snapshot carries more than the Book: Stale, the Gap count, Session stats and seen trade ids, so a recorded Gap replays as Stale.
 - Heartbeats are not recorded. Candle backfill is kept outside the window and copied into Replay as live holds it.
 - 5 minutes at the measured load takes about 9 MB (prices are 40-bit, because the real Book holds outlier asks near 30,000,000 USD).
+- Exported as a gzipped `.lmvr` file with a versioned header (about 3 MB for 5 minutes of both Markets); a loaded file replays and stops at its end.
+- Seeking restores a Snapshot of 1,000 Levels a side, so Levels beyond those can differ from live after removals. The Book shows at most 60, so nothing on screen differs.
