@@ -1,7 +1,25 @@
-import { applyEvent, createMarketState, type MarketEvent } from '../market/market-state.ts'
+import {
+  applyEvent,
+  createMarketState,
+  type MarketEvent,
+  type MarketId,
+  type MarketState,
+} from '../market/market-state.ts'
+import type {
+  AccountEvent,
+  Exits,
+  ExitsResult,
+  LimitOrder,
+  MarketOrder,
+  OrderResult,
+  Ticket,
+  TicketEstimate,
+} from '../market/paper-account.ts'
 import {
   createFrameUpdater,
+  type AccountView,
   type FrameUpdate,
+  type News,
   type SessionClock,
   type Wanted,
 } from './frame-update.ts'
@@ -17,8 +35,14 @@ import {
 } from './recording.ts'
 import { encodeRecording, type SavedRecording } from './recording-file.ts'
 
+/** Trades kept for the account while it loads: minutes of a busy Market, then the rest are left out. */
+const MAX_WAITING = 50_000
+
 export const REPLAY_SPEEDS = [1, 5, 20] as const
 export type ReplaySpeed = (typeof REPLAY_SPEEDS)[number]
+
+/** Why the ticket is off during Replay (ADR 0017). */
+export const REPLAY_REFUSAL = 'Trading is off during Replay: go Back to live to trade.'
 
 /** What the transport bar asks of the Session. */
 export type ReplayCommand =
@@ -29,6 +53,40 @@ export type ReplayCommand =
   | { do: 'seek'; playhead: number }
   | { do: 'step'; by: number }
   | { do: 'live' }
+
+/** What the ticket and the Positions tab ask of the Paper account (ADR 0017). */
+export type PaperCommand =
+  | ({ do: 'order' } & MarketOrder)
+  | ({ do: 'limit' } & LimitOrder)
+  | { do: 'cancel'; id: number }
+  | { do: 'close'; market: MarketId }
+  /** Sets or clears a Position's Take-profit and Stop-loss. */
+  | ({ do: 'exits' } & Exits)
+
+/** What the Paper account answers a command with: an Order's Fill, or exits set. */
+export type PaperResult = OrderResult | ExitsResult
+
+/**
+ * The Paper account and what it answers, loaded in the worker's own trading chunk (ADR 0017) and
+ * handed to the Session when it arrives; until then the Frame update carries no account.
+ */
+export interface PaperDesk {
+  trade(command: Exclude<PaperCommand, { do: 'exits' }>, live: MarketState): OrderResult
+  /** Sets or clears a Position's Take-profit and Stop-loss. */
+  exits(exits: Exits, live: MarketState): ExitsResult
+  /** Back to $10,000 with nothing open, and nothing of the old account kept. */
+  reset(): void
+  value(live: MarketState): AccountView
+  /** What the ticket's typed Order would get on the live Book now. */
+  estimate(ticket: Ticket, live: MarketState): TicketEstimate
+  /**
+   * A live market event, after market state took it: Trades fill resting limit Orders and Book
+   * changes liquidate here (ADR 0017).
+   */
+  apply(event: MarketEvent, live: MarketState): AccountEvent[]
+  /** What catch-up and `apply` did since the last call, oldest first; each event given once. */
+  news(): News[]
+}
 
 export interface SessionOptions {
   /** The clock receive times are stamped with; Replay is paced by it (ADR 0013). */
@@ -42,6 +100,18 @@ export interface SessionOptions {
  */
 export function createSession({ now = Date.now }: SessionOptions = {}) {
   const live = createMarketState()
+  // Trades on the live Feed only: Replay never feeds it (ADR 0017).
+  let paper: PaperDesk | null = null
+  /**
+   * Trades that arrived while the account's chunk loaded and caught up, for it to apply in order
+   * once it attaches: one through a Take-profit, Stop-loss or resting price is not lost. Null
+   * when nothing is loading.
+   */
+  let waiting: MarketEvent[] | null = null
+  /** What the ticket has typed, estimated on every pull; null when the ticket wants none. */
+  let ticket: Ticket | null = null
+  /** The estimate last sent, as JSON: small, flat, and compared once a Frame. */
+  let sentEstimate: string | null = null
   const recording = createRecording()
   const received = { messages: 0, events: 0 }
   let updater = createFrameUpdater()
@@ -110,6 +180,9 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
       received.events += 1
       record(recording, event, live)
       applyEvent(live, event)
+      if (paper) paper.apply(event, live)
+      else if (waiting && event.kind === 'trade' && waiting.length < MAX_WAITING)
+        waiting.push(event)
     },
     /** Called once per Feed message, before its events arrive through `receive`. */
     countMessage(): void {
@@ -147,6 +220,38 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
           break
       }
     },
+    /**
+     * The account's chunk started loading: Trades from now on wait for it. Called before the
+     * desk reads the time it catches up to, so no Trade falls between the Candles and live.
+     */
+    paperLoading(): void {
+      if (!paper) waiting ??= []
+    },
+    /**
+     * The Paper account, once its chunk has loaded and caught up: the Trades that came while it
+     * did are applied first, in order, against the live Book as it is now.
+     */
+    attachPaper(desk: PaperDesk): void {
+      paper = desk
+      for (const event of waiting ?? []) desk.apply(event, live)
+      waiting = null
+    },
+    /** An Order or a close, filled against the live Book whatever the view shows. */
+    trade(command: PaperCommand): PaperResult {
+      if (!paper) return { filled: false, reason: 'The Paper account is still loading.' }
+      // Replay shows the past, so a new Order would be placed blind; Positions stay live.
+      if (replay && (command.do === 'order' || command.do === 'limit'))
+        return { filled: false, reason: REPLAY_REFUSAL }
+      return command.do === 'exits' ? paper.exits(command, live) : paper.trade(command, live)
+    },
+    /** The ticket's inputs, estimated against the live Book in each Frame update (ADR 0017). */
+    setTicket(next: Ticket | null): void {
+      ticket = next
+    },
+    /** Reset to $10,000 (ADR 0017). */
+    resetPaper(): void {
+      paper?.reset()
+    },
     /** The Recording's window as a file (ADR 0005), with the Candles from before it. */
     exportRecording(): Promise<Uint8Array> {
       return encodeRecording(recording, live)
@@ -160,9 +265,21 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
     /** What changed since the last pull, for the tab and Market the view shows. */
     takeFrameUpdate(wanted?: Wanted): FrameUpdate | null {
       advance()
-      let update = updater.take(replay ? replay.state : live, received, wanted)
+      let update = updater.take(replay ? replay.state : live, received, wanted, paper?.value(live))
       received.messages = 0
       received.events = 0
+      const estimate = paper && ticket ? paper.estimate(ticket, live) : null
+      const estimateJson = estimate && JSON.stringify(estimate)
+      if (estimateJson !== sentEstimate) {
+        update ??= { markets: {} }
+        update.estimate = estimate
+        sentEstimate = estimateJson
+      }
+      const news = paper?.news()
+      if (news?.length) {
+        update ??= { markets: {} }
+        update.news = news
+      }
       const next = clock()
       if (next && !sameClock(next, sentClock)) {
         update ??= { markets: {} }

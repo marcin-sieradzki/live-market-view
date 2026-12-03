@@ -32,6 +32,54 @@ let stressSettings: StressSettings | null = null
 
 const post = (message: FromWorker) => self.postMessage(message)
 
+/** The Exchange API and increments the Feed started with: the Paper account catches up from them. */
+let exchange: typeof fetch = fetch
+let increments = FALLBACK_INCREMENTS
+
+/**
+ * The Paper account's chunk, loaded on the first Order or the first live Frame (ADR 0017). It is
+ * handed to the Session once the time the tab was closed is caught up from Candles.
+ */
+let paperLoaded: Promise<void> | null = null
+const loadPaper = () => {
+  // Trades from here wait for the account, which catches up to a time it reads after this.
+  session.paperLoading()
+  return (paperLoaded ??= import('./session/trading.ts').then(
+    async ({ createPaperDesk, openAccountStorage }) =>
+      session.attachPaper(
+        await createPaperDesk({
+          storage: await openAccountStorage(),
+          candles: async (market, from, to) => {
+            const { candlesSince } = await import('./feed/trading-candles.ts')
+            const fetcher = exchange
+            const got = await candlesSince({
+              market,
+              increments: increments[market],
+              from,
+              to,
+              fetcher,
+            })
+            return { increments: increments[market], ...got }
+          },
+        }),
+      ),
+  ))
+}
+
+async function trade(data: ToWorker & { type: 'paper' }) {
+  // Stress mode plays a Recording through the live state: nothing there is the real Market.
+  if (feed.feed === 'stress') {
+    post({
+      type: 'paper',
+      id: data.id,
+      result: { filled: false, reason: 'Trading is off in Stress mode.' },
+    })
+    return
+  }
+  await loadPaper()
+  post({ type: 'paper', id: data.id, result: session.trade(data.command) })
+}
+
 /**
  * Stress mode plays a Recording file (`?recording=`, or one loaded later) when there is one, and
  * otherwise the fixture minute recorded in-process (ADR 0008).
@@ -77,8 +125,6 @@ async function start(choice: ToWorker & { type: 'start' }) {
     return startStressMode(await fileFrom(choice.recording))
   }
   let connect: Connect
-  let exchange: typeof fetch = fetch
-  let increments = FALLBACK_INCREMENTS
   if (choice.feed === 'fixture') {
     const [text, candles] = await Promise.all(
       [fixtureUrl, candlesFixtureUrl].map(async (url) => (await fetch(url)).text()),
@@ -169,6 +215,15 @@ self.onmessage = (message: MessageEvent<ToWorker>) => {
     case 'replay':
       session.command(data.command)
       break
+    case 'paper':
+      void trade(data)
+      break
+    case 'paper-ticket':
+      session.setTicket(data.ticket)
+      break
+    case 'paper-reset':
+      void loadPaper().then(() => session.resetPaper())
+      break
     case 'export':
       void exportRecording()
       break
@@ -178,6 +233,8 @@ self.onmessage = (message: MessageEvent<ToWorker>) => {
     case 'pull': {
       stress?.wanted(data.wanted)
       const update = session.takeFrameUpdate(data.wanted)
+      // Stress mode's live state is a Recording: the account never sees it (ADR 0017).
+      if (update?.connection === 'live' && feed.feed !== 'stress') void loadPaper()
       post({ type: 'update', update })
       break
     }

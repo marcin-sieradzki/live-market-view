@@ -7,7 +7,9 @@ Two rules keep this off the hot path (ADR 0002):
 - The animation-frame loop never changes class names. It writes text, CSS variables or `data-*` attributes, and Tailwind classes react to those; `tailwind-merge` runs only during React renders.
 - A ui-sdk component that shows a live value, such as the scrubber's Playhead, gets a new value from React at most four times a second; anything that must move every Frame is painted by the loop.
 
-The 150 KB gzipped bundle budget stays; if ui-sdk pushes past it, that is a finding for the README, not a reason to raise the budget silently.
+The 150 KB gzipped bundle budget stays; if ui-sdk pushes past it, that is a finding for the README, not a reason to raise the budget silently. Paper trading (ADR 0017) split it: the first load stays within 150 KB, and the trading chunks, loaded after the first live Frame or Order, share a 25 KB cap of their own; `npm run budget` checks both.
+
+On a phone the ticket sheet is a native modal `<dialog>`, not ui-sdk's Drawer or Dialog, which would add 18–32 KB to the trading chunks (#28).
 
 ## Where we left design D for contrast
 

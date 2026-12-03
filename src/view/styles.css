@@ -20,6 +20,8 @@
   --upbar: rgba(76, 195, 138, 0.16);
   --downbar: rgba(242, 139, 130, 0.16);
   --acc: #7db4ff;
+  /* Liquidation prices and lines (layout T2). */
+  --warn: #f2b84b;
   /* The last-price pill's tint at its peak: the most that keeps the change text at 4.5:1. */
   --tint-peak: 16%;
 }
@@ -38,6 +40,7 @@
   --upbar: rgba(21, 115, 76, 0.12);
   --downbar: rgba(184, 58, 49, 0.1);
   --acc: #1f5fc4;
+  --warn: #8a5300;
   --tint-peak: 6%;
   /* The live accent, darkened for a white panel so its line, dot and tab underline reach 3:1. */
   --live-1: #2f6fdc;
@@ -83,6 +86,7 @@
   --color-hair: var(--hair);
   --color-live: var(--live-1);
   --color-acc: var(--acc);
+  --color-warn: var(--warn);
   --font-text: var(--type-text);
   --font-figure: var(--type-figure);
   --font-number: var(--type-number);
@@ -171,6 +175,88 @@ body {
 /* In Replay the live accent gives way to grey (design D); the frame loop sets data-source. */
 :root[data-source='replay'] .side-tab[data-selected] {
   background-image: linear-gradient(var(--mut), var(--mut));
+}
+
+/* The Paper account panel's tables (layout T2): a table where it fits, and narrower (a phone, the
+   widths below lg, and lg itself until the panel is wide) each row a card, so its Edit, Close or
+   Cancel never scrolls out of view. A card's first line holds the row header, the `lead` cell and
+   the `actions` cell; the other cells follow, n to a line, each under its `data-label`. */
+.fit-rows {
+  container-type: inline-size;
+}
+
+@container (width < 61rem) {
+  .fit-rows table,
+  .fit-rows tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .fit-rows thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .fit-rows tbody tr {
+    --n: 3;
+    --gap: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px var(--gap);
+    height: auto;
+    padding: 8px 12px 10px;
+  }
+
+  .fit-rows tbody tr::after {
+    content: '';
+    order: 1;
+    flex-basis: 100%;
+    height: 0;
+  }
+
+  .fit-rows tbody tr > * {
+    padding: 0;
+    text-align: start;
+  }
+
+  .fit-rows tbody tr > [data-cell='actions'] {
+    margin-inline-start: auto;
+  }
+
+  .fit-rows tbody tr > td:not([data-cell]) {
+    order: 2;
+    flex: 0 0 calc((100% - (var(--n) - 1) * var(--gap)) / var(--n));
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .fit-rows td[data-label]::before {
+    content: attr(data-label) / '';
+    display: block;
+    margin-bottom: 1px;
+    font-size: 10px;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--mut);
+  }
+}
+
+@container (36rem <= width < 50rem) {
+  .fit-rows tbody tr {
+    --n: 4;
+  }
+}
+
+@container (50rem <= width < 61rem) {
+  .fit-rows tbody tr {
+    --n: 7;
+  }
 }
 
 /* Design D's motion is all off under reduced motion: the frame loop stops writing the flash and

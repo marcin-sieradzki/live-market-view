@@ -16,8 +16,10 @@ import {
   zoomIn,
   zoomOut,
 } from './chart.ts'
+import { cn } from './cn.ts'
 import { RecordingFiles } from './RecordingFiles.tsx'
 import { sendReplay } from './replay-commands.ts'
+import { CHART_PLACE } from './trading-frames.ts'
 import { TransportBar } from './TransportBar.tsx'
 import { useUi } from './ui-store.ts'
 
@@ -145,7 +147,11 @@ export function ChartPanel() {
   return (
     <section
       aria-label="Price chart"
-      className="flex min-h-[420px] min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel md:min-h-0"
+      data-chart-panel=""
+      className={cn(
+        'flex min-h-[420px] min-w-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-hair bg-panel lg:min-h-0',
+        CHART_PLACE,
+      )}
     >
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-hair p-1.5">
         <IntervalControl />

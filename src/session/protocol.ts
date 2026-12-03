@@ -1,6 +1,7 @@
 import type { FrameUpdate, Wanted } from './frame-update.ts'
 import type { Increments, MarketEvent, MarketId } from '../market/market-state.ts'
-import type { ReplayCommand } from './session.ts'
+import type { PaperCommand, PaperResult, ReplayCommand } from './session.ts'
+import type { Ticket } from '../market/paper-account.ts'
 import type { StressSettings } from './stress.ts'
 
 export { INTERVAL_MS, INTERVALS, MARKETS } from '../market/market-state.ts'
@@ -16,16 +17,37 @@ export type {
 } from '../market/market-state.ts'
 export { BOOK_ROWS, DEPTH_LEVELS, PANELS, TRADE_ROWS } from './frame-update.ts'
 export type {
+  AccountUpdate,
+  AccountView,
   BookChange,
   BookRow,
   FrameStats,
   FrameUpdate,
   MarketChange,
+  News,
   Panel,
   SessionClock,
   Wanted,
 } from './frame-update.ts'
 export { REPLAY_SPEEDS } from './session.ts'
+export type { PaperCommand, PaperResult } from './session.ts'
+export { HISTORY_LENGTH, MAX_LEVERAGE, MAX_ORDERS, MIN_ORDER } from '../market/paper-account.ts'
+export type {
+  AccountEvent,
+  AccountValue,
+  Closed,
+  ClosedTrade,
+  Estimate,
+  ExitsResult,
+  FilledResult,
+  LimitFill,
+  OrderResult,
+  OrderSide,
+  OrderValue,
+  PositionValue,
+  Ticket,
+  TicketEstimate,
+} from '../market/paper-account.ts'
 export { RECORDING_FILE_EXTENSION } from './recording-file.ts'
 export type { ReplayCommand, ReplaySpeed } from './session.ts'
 export { STRESS_AFTER, STRESS_LOADS, stressSettingsFrom } from './stress.ts'
@@ -60,6 +82,12 @@ export type ToWorker =
   | { type: 'pull'; wanted: Wanted }
   /** Honoured with the fixture Feed only, so Playwright can check worker recovery. */
   | { type: 'crash'; how: WorkerCrash }
+  /** An Order or a close on the Paper account (ADR 0017); answered with `paper` and its `id`. */
+  | { type: 'paper'; id: number; command: PaperCommand }
+  /** The ticket's inputs, or null to stop; each Frame update then carries their estimate. */
+  | { type: 'paper-ticket'; ticket: Ticket | null }
+  /** Reset the Paper account to $10,000; the next Frame update shows it. */
+  | { type: 'paper-reset' }
   /** A transport bar control (ADR 0005). */
   | { type: 'replay'; command: ReplayCommand }
   /** Asks for the Recording as a file (ADR 0005); answered with `recording`. */
@@ -94,6 +122,8 @@ export type FromWorker =
   /** Parsing on the main thread: the Stress Feed's connection opened, and one raw message on it. */
   | { type: 'stress-open' }
   | { type: 'raw'; text: string }
+  /** What became of a Paper account command: filled, or refused and why. */
+  | { type: 'paper'; id: number; result: PaperResult }
   /** The exported Recording file's bytes. */
   | { type: 'recording'; bytes: ArrayBuffer }
   /**

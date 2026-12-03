@@ -18,6 +18,8 @@ interface UiState {
   fileError: string | null
   /** The chart is at Latest, following new Candles; set by the chart's view (chart.ts). */
   following: boolean
+  /** The trading UI's chunk may load: set once, after the first live Frame (ADR 0017). */
+  trading: boolean
   /** Stress mode's load and switches (ADR 0008); null outside Stress mode (`?stress=1`). */
   stress: StressSettings | null
   setMarket(market: MarketId): void
@@ -43,6 +45,7 @@ export const useUi = create<UiState>()((set) => ({
   speed: 5,
   fileError: null,
   following: true,
+  trading: false,
   stress: null,
   setMarket: (market) => set({ market }),
   setInterval: (interval) => set({ interval }),

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 /** The panels that each sit in their own error boundary (ADR 0007). */
-export type Panel = 'top' | 'chart' | 'side' | 'stress' | 'status'
+export type Panel = 'top' | 'chart' | 'side' | 'trading' | 'stress' | 'status'
 
 const broken = new Set<Panel>()
 const listeners = new Set<() => void>()

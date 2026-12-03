@@ -1,12 +1,12 @@
 import type { Candle, Increments, MarketEvent, MarketId } from './events.ts'
 import { toUnits } from './units.ts'
 
-const PRODUCT_URL = 'https://api.exchange.coinbase.com/products/'
+export const PRODUCT_URL = 'https://api.exchange.coinbase.com/products/'
 const MINUTE_S = 60
 /** Pages fetched on load: 3,000 1m Candles, about two days (ADR 0006). */
 export const BACKFILL_PAGES = 10
 /** The most rows the Exchange API returns for one request. */
-const PAGE_ROWS = 300
+export const PAGE_ROWS = 300
 
 export interface BackfillOptions {
   market: MarketId
@@ -29,7 +29,7 @@ function units(value: number, increment: string): number {
 }
 
 /** Rows of `[time, low, high, open, close, volume]`, newest first, as Candles oldest first. */
-function parseRows(body: unknown, increments: Increments): Candle[] | null {
+export function parseRows(body: unknown, increments: Increments): Candle[] | null {
   if (!Array.isArray(body)) return null
   const candles: Candle[] = []
   for (const row of body as unknown[]) {

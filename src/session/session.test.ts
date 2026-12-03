@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { MarketEvent } from '../market/market-state.ts'
 import { decodeRecording } from './recording-file.ts'
-import { createSession } from './session.ts'
+import { createSession, type PaperDesk } from './session.ts'
+import { createPaperDesk } from './trading.ts'
 
 const heartbeat: MarketEvent = { kind: 'heartbeat', seq: 1, receivedAt: 0, counter: 1 }
 
@@ -213,5 +214,317 @@ describe('a Recording file in the Session', () => {
     expect(update?.clock).toMatchObject({ source: 'live', end: now, playhead: now })
     expect(update?.clock?.file).toBeUndefined()
     expect(update?.markets['BTC-USD']?.lastPrice).toBe(4242)
+  })
+})
+
+describe('the Paper account in the Session', () => {
+  const book = (seq: number, bid: number, ask: number): MarketEvent => ({
+    kind: 'book',
+    seq,
+    receivedAt: T0 + seq,
+    market: 'BTC-USD',
+    snapshot: true,
+    bids: [bid, 1_000_000_000],
+    asks: [ask, 1_000_000_000],
+  })
+  const increments: MarketEvent = {
+    kind: 'increments',
+    receivedAt: T0,
+    market: 'BTC-USD',
+    increments: { price: '0.01', size: '0.00000001' },
+  }
+
+  it('liquidates a live Position on the Book change that crosses its liquidation price', async () => {
+    const session = createSession({ now: () => T0 })
+    session.attachPaper(await createPaperDesk({ storage: null }))
+    session.receive(increments)
+    session.receive(book(1, 9999, 10000))
+    session.trade({
+      do: 'order',
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: 100_000_000 },
+      leverage: 10,
+    })
+    expect(session.takeFrameUpdate()?.account?.positions[0]?.liquidation).toBe(9045)
+    session.receive(book(2, 9040, 9041))
+    expect(session.takeFrameUpdate()?.account?.positions).toEqual([])
+  })
+
+  it('applies the Trades that arrive while the Paper account loads, in order, once it attaches', () => {
+    const session = createSession({ now: () => T0 })
+    session.receive(increments)
+    // The worker starts loading the account's chunk: catch-up fetches Candles meanwhile.
+    session.paperLoading()
+    session.receive(book(1, 9999, 10000))
+    session.receive(tradeAt(T0 + 1, 9900))
+    session.receive(tradeAt(T0 + 2, 9899))
+    const applied: number[] = []
+    const desk = {
+      apply(event: MarketEvent) {
+        if (event.kind === 'trade') applied.push(event.price)
+        return []
+      },
+      value: () => undefined,
+      news: () => [],
+    } as unknown as PaperDesk
+    session.attachPaper(desk)
+    expect(applied).toEqual([9900, 9899])
+    session.receive(tradeAt(T0 + 3, 9898))
+    expect(applied).toEqual([9900, 9899, 9898])
+  })
+
+  it('fills a resting limit Order when a live Trade prints through its price', async () => {
+    const session = createSession({ now: () => T0 })
+    session.receive(increments)
+    session.receive(book(1, 9999, 10000))
+    session.attachPaper(await createPaperDesk({ storage: null }))
+    const placed = session.trade({
+      do: 'limit',
+      market: 'BTC-USD',
+      side: 'buy',
+      price: 9900,
+      size: { usd: 99_000_000 },
+    })
+    expect(placed).toMatchObject({ filled: false, resting: { id: 1 } })
+    expect(session.takeFrameUpdate()?.account?.orders).toHaveLength(1)
+
+    session.receive(tradeAt(T0 + 1, 9900))
+    expect(session.takeFrameUpdate()?.account?.orders).toBeUndefined()
+    session.receive(tradeAt(T0 + 2, 9899))
+    const account = session.takeFrameUpdate()?.account
+    expect(account?.orders).toEqual([])
+    expect(account?.positions).toMatchObject([{ side: 'long', entry: 9900 }])
+  })
+
+  it('estimates the ticket from the live Book, sending it only when it changed', async () => {
+    const session = createSession({ now: () => T0 })
+    session.attachPaper(await createPaperDesk({ storage: null }))
+    session.receive({
+      kind: 'increments',
+      receivedAt: T0,
+      market: 'BTC-USD',
+      increments: { price: '0.01', size: '0.00000001' },
+    })
+    session.receive(book(1, 9999, 10000))
+    expect(session.takeFrameUpdate()?.estimate).toBeUndefined()
+    session.setTicket({ market: 'BTC-USD', side: 'buy', size: { usd: 50_000_000 }, leverage: 1 })
+    expect(session.takeFrameUpdate()?.estimate?.order).toMatchObject({
+      filled: true,
+      price: 10000,
+      size: 50_000_000,
+    })
+    expect(session.takeFrameUpdate()?.estimate).toBeUndefined()
+    session.receive(book(2, 10009, 10010))
+    expect(session.takeFrameUpdate()?.estimate?.order).toMatchObject({ price: 10010 })
+    session.setTicket(null)
+    expect(session.takeFrameUpdate()?.estimate).toBeNull()
+  })
+})
+
+describe('Take-profit and Stop-loss through the Session (ADR 0017)', () => {
+  const BTC = 100_000_000
+  const book = (seq: number, bid: number, ask: number): MarketEvent => ({
+    kind: 'book',
+    seq,
+    receivedAt: 0,
+    market: 'BTC-USD',
+    snapshot: true,
+    bids: [bid, 10 * BTC],
+    asks: [ask, 10 * BTC],
+  })
+  const trade = (n: number, price: number) => tradeAt(T0 + n, price)
+
+  async function trading() {
+    const session = createSession()
+    session.receive({
+      kind: 'increments',
+      receivedAt: 0,
+      market: 'BTC-USD',
+      increments: { price: '0.01', size: '0.00000001' },
+    })
+    session.receive(book(1, 9999, 10000))
+    session.attachPaper(await createPaperDesk({ storage: null }))
+    return session
+  }
+
+  it('closes the live Position when a live Trade reaches its Stop-loss', async () => {
+    const session = await trading()
+    session.trade({
+      do: 'order',
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: 100_000_000 },
+      stopLoss: 9500,
+    })
+    expect(session.takeFrameUpdate()?.account?.positions).toHaveLength(1)
+    session.receive(book(2, 9400, 9401))
+    session.receive(trade(1, 9600))
+    expect(session.takeFrameUpdate()?.account?.positions).toHaveLength(1)
+    session.receive(trade(2, 9500))
+    expect(session.takeFrameUpdate()?.account?.positions).toEqual([])
+  })
+
+  it('sets and clears them by command', async () => {
+    const session = await trading()
+    session.trade({ do: 'order', market: 'BTC-USD', side: 'buy', size: { usd: 100_000_000 } })
+    expect(
+      session.trade({ do: 'exits', market: 'BTC-USD', takeProfit: 10500, stopLoss: null }),
+    ).toEqual({ set: true })
+    expect(session.takeFrameUpdate()?.account?.positions[0]).toMatchObject({
+      takeProfit: 10500,
+      stopLoss: null,
+    })
+    session.trade({ do: 'exits', market: 'BTC-USD', takeProfit: null, stopLoss: null })
+    expect(session.takeFrameUpdate()?.account?.positions[0]).toMatchObject({ takeProfit: null })
+  })
+})
+
+describe('trading while Replay is shown (ADR 0017)', () => {
+  const BTC = 100_000_000
+  const book = (seq: number, bid: number, ask: number): MarketEvent => ({
+    kind: 'book',
+    seq,
+    receivedAt: T0 + seq,
+    market: 'BTC-USD',
+    snapshot: true,
+    bids: [bid, 10 * BTC],
+    asks: [ask, 10 * BTC],
+  })
+
+  async function replaying() {
+    const session = createSession({ now: () => T0 })
+    session.receive({
+      kind: 'increments',
+      receivedAt: T0,
+      market: 'BTC-USD',
+      increments: { price: '0.01', size: '0.00000001' },
+    })
+    session.receive(book(1, 9999, 10000))
+    session.receive(tradeAt(T0 + 2, 10000))
+    session.attachPaper(await createPaperDesk({ storage: null }))
+    return session
+  }
+
+  it('refuses new Orders while Replay is shown, and takes them again Back to live', async () => {
+    const session = await replaying()
+    session.command({ do: 'enter' })
+    const order = { market: 'BTC-USD', side: 'buy', size: { usd: 100_000_000 } } as const
+    expect(session.trade({ do: 'order', ...order })).toEqual({
+      filled: false,
+      reason: 'Trading is off during Replay: go Back to live to trade.',
+    })
+    expect(session.trade({ do: 'limit', price: 9900, ...order })).toMatchObject({
+      filled: false,
+      reason: 'Trading is off during Replay: go Back to live to trade.',
+    })
+    session.command({ do: 'live' })
+    expect(session.trade({ do: 'order', ...order })).toMatchObject({ filled: true })
+  })
+
+  it('still fires a live Stop-loss on a live Trade while Replay is shown', async () => {
+    const session = await replaying()
+    session.trade({
+      do: 'order',
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: 100_000_000 },
+      stopLoss: 9500,
+    })
+    session.command({ do: 'enter' })
+    expect(session.takeFrameUpdate()?.clock?.source).toBe('replay')
+    session.receive(book(3, 9400, 9401))
+    session.receive(tradeAt(T0 + 4, 9450))
+    const update = session.takeFrameUpdate()
+    expect(update?.clock?.source ?? 'replay').toBe('replay')
+    expect(update?.account?.positions).toEqual([])
+  })
+
+  it('sends the account again when a Position\u2019s prices pause for a Stale Book', async () => {
+    const session = await replaying()
+    session.trade({ do: 'order', market: 'BTC-USD', side: 'buy', size: { usd: 100_000_000 } })
+    expect(session.takeFrameUpdate()?.account?.positions[0]?.paused).toBeUndefined()
+    session.receive({ kind: 'stale', receivedAt: T0 + 5, reason: 'gap' })
+    expect(session.takeFrameUpdate()?.account?.positions[0]).toMatchObject({ paused: true })
+  })
+})
+
+describe('what the Paper account did, in the Frame update (ADR 0017)', () => {
+  const book = (seq: number, bid: number, ask: number): MarketEvent => ({
+    kind: 'book',
+    seq,
+    receivedAt: T0 + seq,
+    market: 'BTC-USD',
+    snapshot: true,
+    bids: [bid, 1_000_000_000],
+    asks: [ask, 1_000_000_000],
+  })
+
+  async function trading() {
+    const session = createSession({ now: () => T0 })
+    session.receive({
+      kind: 'increments',
+      receivedAt: T0,
+      market: 'BTC-USD',
+      increments: { price: '0.01', size: '0.00000001' },
+    })
+    session.receive(book(1, 9999, 10000))
+    session.attachPaper(await createPaperDesk({ storage: null }))
+    session.takeFrameUpdate()
+    return session
+  }
+
+  it('carries a Liquidation once, in the next Frame update only', async () => {
+    const session = await trading()
+    session.trade({
+      do: 'order',
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: 100_000_000 },
+      leverage: 10,
+    })
+    expect(session.takeFrameUpdate()?.news).toBeUndefined()
+    session.receive(book(2, 9040, 9041))
+    expect(session.takeFrameUpdate()?.news).toMatchObject([
+      { reason: 'liquidation', market: 'BTC-USD', side: 'long' },
+    ])
+    session.receive(book(3, 9040, 9042))
+    expect(session.takeFrameUpdate()?.news).toBeUndefined()
+  })
+
+  it('carries a Take-profit and a resting Order filled by the same Trade together', async () => {
+    const session = await trading()
+    session.trade({
+      do: 'order',
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: 100_000_000 },
+      takeProfit: 10500,
+    })
+    session.trade({
+      do: 'limit',
+      market: 'BTC-USD',
+      side: 'sell',
+      price: 10400,
+      size: { usd: 104_000_000 },
+    })
+    session.takeFrameUpdate()
+    session.receive(tradeAt(T0 + 5, 10600))
+    const news = session.takeFrameUpdate()?.news
+    expect(news?.map((n) => n.reason)).toEqual(['take-profit', 'limit'])
+  })
+
+  it('carries nothing a Reset left unsaid', async () => {
+    const session = await trading()
+    session.trade({
+      do: 'order',
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: 100_000_000 },
+      leverage: 10,
+    })
+    session.receive(book(2, 9040, 9041))
+    session.resetPaper()
+    expect(session.takeFrameUpdate()?.news).toBeUndefined()
   })
 })

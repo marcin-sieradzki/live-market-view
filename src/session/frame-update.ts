@@ -20,6 +20,28 @@ import {
 } from '../market/market-state.ts'
 import { topLevels, type BookSide } from '../market/book.ts'
 import { tradesSince } from '../market/trade-ring.ts'
+import type { AccountEvent, AccountValue, TicketEstimate } from '../market/paper-account.ts'
+
+/**
+ * Something the Paper account did by itself; `at` (the start of its 1-minute Candle) marks one
+ * caught up from the time the tab was closed (ADR 0017).
+ */
+/** Catch-up did not get every Candle it asked for on these Markets; the next load tries again. */
+export interface CatchUpIncomplete {
+  reason: 'incomplete'
+  markets: MarketId[]
+  /** When the account loaded, ms since the epoch: told with what was caught up. */
+  at: number
+}
+
+/** What the account did by itself: with `at`, while the tab was closed (caught up on load). */
+export type News = (AccountEvent & { at?: number }) | CatchUpIncomplete
+
+/** The Paper account as the view gets it: `inMemory` when the browser gives it no storage. */
+export type AccountView = AccountValue & { inMemory?: true }
+
+/** The account in a Frame update: `history` only when a trade closed since the last one sent. */
+export type AccountUpdate = Omit<AccountView, 'history'> & { history?: AccountView['history'] }
 
 /** Levels per side the Book table shows (ADR 0002). */
 export const BOOK_ROWS = 16
@@ -107,6 +129,19 @@ export interface FrameUpdate {
   stats?: FrameStats
   /** Present when it changed since the last Frame update. */
   clock?: SessionClock
+  /** The Paper account valued at the Mid price, when any of it changed (ADR 0017). */
+  account?: AccountUpdate
+  /**
+   * What the ticket's typed Order would get on the live Book, when it changed (ADR 0017); null
+   * once the ticket asks for no estimate.
+   */
+  estimate?: TicketEstimate | null
+  /**
+   * What the Paper account did by itself since the last Frame update (Fills of resting Orders,
+   * Take-profits, Stop-losses, Liquidations), each sent once, for toasts and announcements; the
+   * first carries what was caught up on load.
+   */
+  news?: News[]
   /**
    * The view must drop all it kept (Candles, Book rows, last price) before applying this update:
    * the source changed or Replay seeked, and this update starts the new state from scratch.
@@ -175,7 +210,43 @@ function candleChange(series: CandleSeries, sent: CandlesSent): Candle[] | null 
   return candlesFrom(series, from)
 }
 
+function sameAccount(a: AccountView, b: AccountView | null): boolean {
+  if (!b || a.balance !== b.balance || a.equity !== b.equity || a.unrealised !== b.unrealised)
+    return false
+  if (a.inMemory !== b.inMemory || a.history !== b.history) return false
+  for (const key in a.stats) {
+    const k = key as keyof AccountView['stats']
+    if (a.stats[k] !== b.stats[k]) return false
+  }
+  if (a.positions.length !== b.positions.length || a.orders.length !== b.orders.length) return false
+  const sameOrders = a.orders.every((o, i) => {
+    const q = b.orders[i]!
+    return o.id === q.id && o.size === q.size && o.price === q.price && o.mid === q.mid
+  })
+  if (!sameOrders) return false
+  return a.positions.every((p, i) => {
+    const q = b.positions[i]!
+    return (
+      p.market === q.market &&
+      p.side === q.side &&
+      p.size === q.size &&
+      p.leverage === q.leverage &&
+      p.entry === q.entry &&
+      p.mid === q.mid &&
+      p.margin === q.margin &&
+      p.unrealised === q.unrealised &&
+      p.liquidation === q.liquidation &&
+      p.takeProfit === q.takeProfit &&
+      p.stopLoss === q.stopLoss &&
+      p.atTakeProfit === q.atTakeProfit &&
+      p.atStopLoss === q.atStopLoss &&
+      p.paused === q.paused
+    )
+  })
+}
+
 export function createFrameUpdater() {
+  let account: AccountView | null = null
   let connection: ConnectionState = 'offline'
   let gaps = 0
   const sent = {} as Record<MarketId, Sent>
@@ -199,9 +270,20 @@ export function createFrameUpdater() {
 
   return {
     /** The change since the previous call, or null when there is none. */
-    take(state: MarketState, received?: FrameStats, wanted: Wanted = BOOK_TAB): FrameUpdate | null {
+    take(
+      state: MarketState,
+      received?: FrameStats,
+      wanted: Wanted = BOOK_TAB,
+      paper?: AccountView,
+    ): FrameUpdate | null {
       const update: FrameUpdate = { markets: {} }
       let changed = false
+      if (paper && !sameAccount(paper, account)) {
+        update.account =
+          paper.history === account?.history ? { ...paper, history: undefined } : paper
+        account = paper
+        changed = true
+      }
       if (received && (received.messages > 0 || received.events > 0)) {
         update.stats = { messages: received.messages, events: received.events }
         changed = true

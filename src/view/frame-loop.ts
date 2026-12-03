@@ -29,6 +29,7 @@ import { readPalette, type Palette } from './palette.ts'
 import { replayClock } from './replay-clock.ts'
 import { connectReplay, flushSeek } from './replay-commands.ts'
 import { connectRecordingFiles, saveRecording } from './recording-files.ts'
+import { trading } from './trading-bridge.ts'
 import {
   paintStatusBar,
   readStatusPalette,
@@ -74,7 +75,7 @@ export function attachAnnouncer(element: HTMLElement | null): void {
   announcer = element
 }
 
-function announce(lines: string[]): void {
+export function announce(lines: string[]): void {
   if (!announcer || lines.length === 0) return
   let text = lines.join(' ')
   // The same words again (P pressed twice) would not be read; a trailing space makes them new.
@@ -83,7 +84,7 @@ function announce(lines: string[]): void {
 }
 
 /** True when a key press belongs to a text field rather than to the app's shortcuts. */
-function typing(target: EventTarget | null): boolean {
+export function typing(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
     (target.isContentEditable || target.matches('input:not([type=range]), textarea, select'))
@@ -113,6 +114,7 @@ export function startFrameLoop(
     }
   }
   forget()
+  trading.markets = markets
   const chart = createChart()
   let connection: ConnectionState = 'offline'
   /** Markets whose Book a restarted worker has not yet sent; their first rows are rebuilt ones. */
@@ -176,7 +178,15 @@ export function startFrameLoop(
       connection = update.connection
       if (!update.reset) said.push(`Connection ${connection}.`)
     }
+    if (update.news) trading.news.push(...update.news)
+    if (trading.view && trading.news.length > 0) said.push(...trading.view.tell())
     announce(said)
+    if (update.account) {
+      // The History comes only when a trade closed; keep the one shown until then.
+      const { history = trading.account?.history ?? [] } = update.account
+      trading.account = { ...update.account, history }
+    }
+    if (update.estimate !== undefined) trading.estimate = update.estimate
     for (const market of MARKETS) {
       const change = update.markets[market]
       if (!change) continue
@@ -234,6 +244,7 @@ export function startFrameLoop(
   const receive = (message: MessageEvent<FromWorker>) => {
     const data = message.data
     if (data.type === 'recording') return saveRecording(data.bytes)
+    if (data.type === 'paper') return trading.view?.reply(data.id, data.result)
     if (data.type === 'loaded') {
       const { setReplay, setFileError } = useUi.getState()
       if (data.error) {
@@ -313,6 +324,8 @@ export function startFrameLoop(
     sentStress = null
     connectReplay((command) => worker.postMessage({ type: 'replay', command } satisfies ToWorker))
     connectRecordingFiles((message, transfer = []) => worker.postMessage(message, transfer))
+    trading.post = (message) => worker.postMessage(message)
+    trading.view?.restarted()
     if (recordingUrl && feed !== 'stress') {
       const name = recordingUrl.split('/').pop() || recordingUrl
       worker.postMessage({ type: 'load', name, url: recordingUrl } satisfies ToWorker)
@@ -420,6 +433,10 @@ export function startFrameLoop(
       dirty = false
       domChanged = false
     }
+    // The Paper account is valued against live whatever the view shows (ADR 0017).
+    trading.view?.paint()
+    // The trading UI loads after the first live Frame has painted (ADR 0017).
+    if (connection === 'live' && !useUi.getState().trading) useUi.setState({ trading: true })
     // The depth chart repaints itself only when its data, size, theme or Market changed.
     if (panel === 'depth' && palette) paintDepth(market, painted.increments, palette)
   }

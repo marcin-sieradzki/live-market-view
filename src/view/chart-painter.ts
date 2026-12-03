@@ -392,6 +392,8 @@ export function paintCrosshair(
     axisLabel(ctx, l, formatUnits(price, increment), cross.y, palette.fg, palette.panel, palette)
   }
   const label = candleTime(cross.start, l.interval)
+  // Its text settings stay with it, so what paints after it next Frame starts from its own.
+  ctx.save()
   ctx.font = `600 11px ${palette.number}`
   const w = ctx.measureText(label).width + 16
   const tx = Math.max(w / 2, Math.min(l.plotW - w / 2, cx))
@@ -403,4 +405,5 @@ export function paintCrosshair(
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillText(label, tx, (l.plotH + l.height) / 2 + 0.5)
+  ctx.restore()
 }
