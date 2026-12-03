@@ -10,6 +10,7 @@ import { connectFixture, fixtureExchange, realSchedule } from './feed/fixture.ts
 import { FALLBACK_INCREMENTS, loadIncrements } from './feed/increments.ts'
 import { COINBASE_URL, connectSocket } from './feed/socket.ts'
 import type { FromWorker, ToWorker } from './session/protocol.ts'
+import { decodeRecording } from './session/recording-file.ts'
 import { createSession } from './session/session.ts'
 
 declare const self: DedicatedWorkerGlobalScope
@@ -70,10 +71,37 @@ async function start(choice: ToWorker & { type: 'start' }) {
   }
 }
 
+async function exportRecording() {
+  const { buffer } = await session.exportRecording()
+  self.postMessage({ type: 'recording', bytes: buffer as ArrayBuffer } satisfies FromWorker, [
+    buffer,
+  ])
+}
+
+async function load(data: ToWorker & { type: 'load' }) {
+  try {
+    let bytes: ArrayBuffer
+    if ('url' in data) {
+      const response = await fetch(data.url)
+      if (!response.ok) throw new Error(`${data.url} answered ${response.status}.`)
+      bytes = await response.arrayBuffer()
+    } else {
+      bytes = data.bytes
+    }
+    session.load(await decodeRecording(bytes), data.name)
+    self.postMessage({ type: 'loaded', name: data.name } satisfies FromWorker)
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error)
+    self.postMessage({ type: 'loaded', name: data.name, error: why } satisfies FromWorker)
+  }
+}
+
 self.onmessage = (message: MessageEvent<ToWorker>) => {
   const data = message.data
   if (data.type === 'start') void start(data)
   else if (data.type === 'replay') session.command(data.command)
+  else if (data.type === 'export') void exportRecording()
+  else if (data.type === 'load') void load(data)
   else if (data.type === 'pull') {
     const update = session.takeFrameUpdate(data.wanted)
     self.postMessage({ type: 'update', update } satisfies FromWorker)

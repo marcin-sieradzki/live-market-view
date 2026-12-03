@@ -12,8 +12,10 @@ import {
   recordingSpan,
   replayFrom,
   replayInWindow,
+  type Recording,
   type Replay,
 } from './recording.ts'
+import { encodeRecording, type SavedRecording } from './recording-file.ts'
 
 export const REPLAY_SPEEDS = [1, 5, 20] as const
 export type ReplaySpeed = (typeof REPLAY_SPEEDS)[number]
@@ -50,6 +52,12 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
   let movedAt = 0
   let reset = false
   let sentClock: SessionClock | null = null
+  /** A Recording loaded from a file, replayed instead of this Session's own until Back to live. */
+  let file: (SavedRecording & { name: string }) | null = null
+
+  /** The Recording Replay plays, and the state whose Candles it starts from. */
+  const source = (): { recording: Recording; history: typeof live } =>
+    file ?? { recording, history: live }
 
   const show = (next: Replay | null) => {
     replay = next
@@ -58,30 +66,38 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
   }
 
   const seek = (playhead: number) => {
+    const { recording, history } = source()
     const span = recordingSpan(recording)
     if (!span) return
-    show(replayFrom(recording, live, Math.min(Math.max(playhead, span.start), span.end)))
+    show(replayFrom(recording, history, Math.min(Math.max(playhead, span.start), span.end)))
     movedAt = now()
   }
 
   const advance = () => {
     if (!replay) return
+    const { recording } = source()
     const span = recordingSpan(recording)
     if (!span) return
     const t = now()
-    const playhead = playing ? replay.playhead + (t - movedAt) * speed : replay.playhead
+    let playhead = playing ? replay.playhead + (t - movedAt) * speed : replay.playhead
     movedAt = t
-    if (playing && playhead >= span.end) return show(null)
+    if (playing && playhead >= span.end) {
+      // A loaded file has no now to reach: it stops at its end.
+      if (!file) return show(null)
+      playing = false
+      playhead = span.end
+    }
     // Paused at the start long enough, the window rolls past the Playhead.
     if (playhead < span.start || !replayInWindow(replay, recording)) return seek(playhead)
     playTo(replay, recording, playhead)
   }
 
   const clock = (): SessionClock | null => {
-    const span = recordingSpan(recording)
+    const span = recordingSpan(source().recording)
     if (!span) return null
     return {
       source: replay ? 'replay' : 'live',
+      file: replay ? file?.name : undefined,
       playing: replay ? playing : true,
       speed,
       start: span.start,
@@ -127,9 +143,20 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
           if (replay) seek(replay.playhead + command.by)
           break
         case 'live':
+          file = null
           if (replay) show(null)
           break
       }
+    },
+    /** The Recording's window as a file (ADR 0005), with the Candles from before it. */
+    exportRecording(): Promise<Uint8Array> {
+      return encodeRecording(recording, live)
+    },
+    /** Replays a Recording loaded from a file, from its start, until Back to live (ADR 0008). */
+    load(saved: SavedRecording, name: string): void {
+      file = { ...saved, name }
+      playing = true
+      seek(-Infinity)
     },
     /** What changed since the last pull, for the tab and Market the view shows. */
     takeFrameUpdate(wanted?: Wanted): FrameUpdate | null {
@@ -157,6 +184,7 @@ function sameClock(a: SessionClock, b: SessionClock | null): boolean {
   return (
     b !== null &&
     a.source === b.source &&
+    a.file === b.file &&
     a.playing === b.playing &&
     a.speed === b.speed &&
     a.start === b.start &&
