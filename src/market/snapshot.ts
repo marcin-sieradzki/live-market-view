@@ -28,8 +28,6 @@ interface MarketSnapshot {
   lastPrice: number | null
   lastTradeTime: number
   lastTradeId: number
-  previousPrice: number | null
-  previousDirection: 'up' | 'down'
   stats: SessionStats
   openTime: number
   /** The newest Candle of each Interval as built so far, so the Candle a Snapshot cuts through is whole. */
@@ -72,8 +70,6 @@ export function takeSnapshot(state: MarketState, levels = SNAPSHOT_LEVELS): Snap
       lastPrice: data.lastPrice,
       lastTradeTime: data.lastTradeTime,
       lastTradeId: data.lastTradeId,
-      previousPrice: data.previousPrice,
-      previousDirection: data.previousDirection,
       stats: { ...data.stats },
       openTime: data.openTime,
       newest,
@@ -111,8 +107,6 @@ export function seedFromSnapshot(state: MarketState, snapshot: Snapshot, history
     data.lastPrice = saved.lastPrice
     data.lastTradeTime = saved.lastTradeTime
     data.lastTradeId = saved.lastTradeId
-    data.previousPrice = saved.previousPrice
-    data.previousDirection = saved.previousDirection
     data.stats = { ...saved.stats }
     data.openTime = saved.openTime
     for (const interval of INTERVALS) {

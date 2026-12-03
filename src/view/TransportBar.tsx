@@ -77,10 +77,10 @@ function Scrubber() {
       >
         <SliderControl className="flex h-6 items-center">
           <SliderTrack className="relative h-1.5 w-full rounded-full bg-raise shadow-[inset_0_0_0_1px_var(--hair)]">
-            <SliderIndicator className="h-full rounded-full bg-linear-90 from-(--accent-1) via-(--accent-2) to-(--accent-3)" />
+            <SliderIndicator className="h-full rounded-full bg-linear-90 from-(--live-1) via-(--live-2) to-(--live-3)" />
             <SliderThumb
               aria-label="Replay position"
-              className="top-1/2 size-4 -translate-y-1/2 rounded-full bg-fg shadow-[0_1px_4px_rgb(0_0_0/0.4)] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-(--accent-1)"
+              className="top-1/2 size-4 -translate-y-1/2 rounded-full bg-fg shadow-[0_1px_4px_rgb(0_0_0/0.4)] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-(--acc)"
             />
           </SliderTrack>
         </SliderControl>

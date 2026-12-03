@@ -424,7 +424,8 @@ export function createChart() {
       topCtx.clearRect(0, 0, width, height)
       let cross: Crosshair | null = null
       if (layout && forming && increment) {
-        const pulse = live && !reducedMotion.matches ? (now % 1400) / 1400 : 0
+        // One pulse every 1.4 s, well under three flashes a second.
+        const pulse = reducedMotion.matches ? null : (now % 1400) / 1400
         paintTop(topCtx, layout, forming, increment, palette, live, pulse)
         if (keyStart !== null) {
           const candle = candles[firstFrom(candles, keyStart)]

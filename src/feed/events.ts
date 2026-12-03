@@ -42,6 +42,7 @@ export type MarketEvent =
       price: number
       /** Units of the Market's size increment. */
       size: number
+      /** The maker's side: Coinbase prints BUY at the bid and SELL at the ask (docs/coinbase-feed.md). */
       side: 'buy' | 'sell'
       /** Exchange time, ms since the epoch (ADR 0013). */
       time: number

@@ -47,7 +47,9 @@ export function BookTable() {
         {ASK_ROWS.map((row) => (
           <tr key={row} data-side="asks" data-row={row} className={ROW}>
             <td className="p-0 ps-3.5 text-left text-down" />
-            <td className={CELL + ' text-fg'} />
+            <td className={CELL + ' text-fg'}>
+              <span data-part="size" className="book-size" />
+            </td>
             <td className={CELL + ' pe-3.5 text-mut'} />
           </tr>
         ))}
@@ -76,7 +78,9 @@ export function BookTable() {
         {BID_ROWS.map((row) => (
           <tr key={row} data-side="bids" data-row={row} className={ROW}>
             <td className="p-0 ps-3.5 text-left text-up" />
-            <td className={CELL + ' text-fg'} />
+            <td className={CELL + ' text-fg'}>
+              <span data-part="size" className="book-size" />
+            </td>
             <td className={CELL + ' pe-3.5 text-mut'} />
           </tr>
         ))}

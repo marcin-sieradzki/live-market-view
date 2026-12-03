@@ -57,9 +57,6 @@ export interface MarketData {
   trades: TradeRing
   /** The highest trade id taken, so a Trade sent again (after a resubscribe) is taken once. */
   lastTradeId: number
-  /** Ticks of the Trade that arrived last, for its successor's direction. */
-  previousPrice: number | null
-  previousDirection: 'up' | 'down'
   stats: SessionStats
   /** Exchange time of the Trade `stats.open` came from. */
   openTime: number
@@ -82,8 +79,6 @@ function createMarket(): MarketData {
     lastTradeTime: -Infinity,
     trades: createTradeRing(TRADES_KEPT),
     lastTradeId: -Infinity,
-    previousPrice: null,
-    previousDirection: 'up',
     stats: { open: null, high: null, low: null, volume: 0 },
     openTime: Infinity,
     candles: {
@@ -113,15 +108,8 @@ export function applyEvent(state: MarketState, event: MarketEvent): void {
       const id = Number(event.tradeId)
       if (id <= market.lastTradeId) break
       if (Number.isFinite(id)) market.lastTradeId = id
-      const before = market.previousPrice
-      const direction =
-        before === null || price === before
-          ? market.previousDirection
-          : price > before
-            ? 'up'
-            : 'down'
-      market.previousPrice = price
-      market.previousDirection = direction
+      // `side` is the maker's (docs/coinbase-feed.md): a selling maker means the taker bought.
+      const direction = side === 'sell' ? 'up' : 'down'
       pushTrade(market.trades, { price, size, side, time, direction })
       const { stats } = market
       if (time < market.openTime) {

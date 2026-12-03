@@ -37,6 +37,10 @@ export function TopBar() {
   const setMarket = useUi((s) => s.setMarket)
   return (
     <header className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-[10px] border border-hair bg-panel px-3 py-2.5">
+      <h1 className="sr-only">Live market view</h1>
+      <p className="sr-only">
+        Press P at any time to hear the price, change, best bid and ask, and Connection state.
+      </p>
       <SegmentedControl
         aria-label="Market"
         value={market}

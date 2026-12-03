@@ -24,7 +24,7 @@ export function App() {
       <PanelBoundary panel="status" label="Performance" className="flex-row py-1">
         <StatusBar />
       </PanelBoundary>
-      {/* The only live region: Connection state changes and Gaps, politely (ADR 0014). */}
+      {/* The only live region: Connection state changes, Gaps and the P key's summary (ADR 0014). */}
       <div ref={attachAnnouncer} role="status" aria-live="polite" className="sr-only" />
     </div>
   )
