@@ -1,0 +1,90 @@
+import { Button } from '@ui-sdk/react/button'
+import { Tabs, TabsList, TabsTab } from '@ui-sdk/react/tabs'
+import { lazy, Suspense } from 'react'
+import { baseOf, MARKETS, type MarketId } from '../session/protocol.ts'
+import { useUi } from './ui-store.ts'
+
+// The Market picker loads in its own chunk on first open, with a cap of its own (ADR 0018).
+const MarketPicker = lazy(() => import('./MarketPicker.tsx'))
+
+const isMarket = (value: string | null): value is MarketId => MARKETS.includes(value as MarketId)
+
+/**
+ * The Open Markets as a tablist across the top bar, and "+ Market" for the Market picker
+ * (ADR 0018). React renders the tabs when they open, close or switch; the frame loop writes each
+ * tab's price and 24h change (ADR 0002).
+ */
+export function MarketTabs() {
+  const tabs = useUi((s) => s.tabs)
+  const market = useUi((s) => s.market)
+  const picking = useUi((s) => s.picking)
+  const { openMarket, closeMarket, setPicking } = useUi.getState()
+  return (
+    <div className="flex max-w-full min-w-0 items-center gap-2">
+      <Tabs
+        value={market}
+        onValueChange={(value) => {
+          if (isMarket(value)) openMarket(value)
+        }}
+        className="min-w-0"
+      >
+        <TabsList
+          aria-label="Open Markets"
+          className="flex min-w-0 overflow-x-auto rounded-[9px] border border-hair bg-raise"
+        >
+          {tabs.map((id) => (
+            <TabsTab
+              key={id}
+              value={id}
+              data-market-tab={id}
+              aria-keyshortcuts={tabs.length > 1 ? 'Delete' : undefined}
+              onKeyDown={(event) => {
+                if (event.key === 'Delete' || event.key === 'Backspace') closeMarket(id)
+              }}
+              className="side-tab group/tab flex h-9 shrink-0 items-center gap-2 border-0 bg-transparent ps-3 pe-2 text-[13px] text-mut hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 data-[selected]:text-fg"
+            >
+              <span className="font-number font-semibold">{baseOf(id)}</span>
+              <span data-tab="price" className="font-number text-[12px] tabular-nums" />
+              <span
+                data-tab="change"
+                data-direction="flat"
+                className="font-number text-[11.5px] tabular-nums data-[direction=down]:text-down data-[direction=up]:text-up"
+              />
+              {tabs.length > 1 && (
+                // Not a button of its own: a tablist holds only tabs. Delete closes it by keyboard.
+                <span
+                  aria-hidden="true"
+                  title={`Close ${id}`}
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    closeMarket(id)
+                  }}
+                  className="grid size-5 place-items-center rounded-[5px] text-mut hover:bg-panel hover:text-fg"
+                >
+                  <svg viewBox="0 0 12 12" className="size-2.5 stroke-current stroke-[1.6]">
+                    <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" />
+                  </svg>
+                </span>
+              )}
+            </TabsTab>
+          ))}
+        </TabsList>
+      </Tabs>
+      <Button
+        type="button"
+        aria-haspopup="dialog"
+        aria-keyshortcuts="/"
+        onClick={() => setPicking(true)}
+        className="font-number h-9 shrink-0 rounded-[9px] border-hair bg-raise px-3 text-[13px] whitespace-nowrap text-fg"
+      >
+        + Market
+      </Button>
+      {picking && (
+        <Suspense fallback={null}>
+          <MarketPicker />
+        </Suspense>
+      )}
+    </div>
+  )
+}

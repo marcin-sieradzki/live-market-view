@@ -1,13 +1,13 @@
-import type {
-  AccountEvent,
-  FilledResult,
-  Increments,
-  MarketId,
-  News,
-  PaperCommand,
-  PaperResult,
+import {
+  baseOf,
+  type AccountEvent,
+  type FilledResult,
+  type Increments,
+  type MarketId,
+  type News,
+  type PaperCommand,
+  type PaperResult,
 } from '../session/protocol.ts'
-import { BASE } from './account-panel.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import { formatMoney } from './money.ts'
 
@@ -35,7 +35,7 @@ const TONE = { 'take-profit': 'up', 'stop-loss': 'down', liquidation: 'warn' } a
 const lower = (text: string) => text[0]!.toLowerCase() + text.slice(1)
 
 const sizeText = (units: number, market: MarketId, steps: Increments) =>
-  `${formatUnitsTo(units, steps.size, 5)} ${BASE[market]}`
+  `${formatUnitsTo(units, steps.size, 5)} ${baseOf(market)}`
 
 /** "Bought 0.01 BTC" and, with increments, " at 96,890.00". */
 function fillText(fill: FilledResult, steps: Increments | null): { did: string; at: string } {

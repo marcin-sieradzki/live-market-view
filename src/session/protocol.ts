@@ -4,7 +4,7 @@ import type { PaperCommand, PaperResult, ReplayCommand } from './session.ts'
 import type { Ticket } from '../market/paper-account.ts'
 import type { StressSettings } from './stress.ts'
 
-export { INTERVAL_MS, INTERVALS, MARKETS } from '../market/market-state.ts'
+export { baseOf, INTERVAL_MS, INTERVALS, MARKET_NAMES, MARKETS } from '../market/market-state.ts'
 export type {
   Candle,
   ConnectionState,
@@ -15,6 +15,8 @@ export type {
   MarketId,
   Trade,
 } from '../market/market-state.ts'
+export { changeTabs, firstVisit, MAX_TABS, streamedMarkets } from '../market/open-markets.ts'
+export type { OpenMarkets, TabAction } from '../market/open-markets.ts'
 export { BOOK_ROWS, DEPTH_LEVELS, PANELS, TRADE_ROWS } from './frame-update.ts'
 export type {
   AccountUpdate,
@@ -77,7 +79,11 @@ export type ToWorker =
       faults?: FixtureFaults
       /** Stress mode's Recording file, a URL on this site (`?recording=`); else the fixture minute. */
       recording?: string
+      /** The open Market tabs: their Book and Trades stream, with the Held Markets' (ADR 0018). */
+      tabs: MarketId[]
     }
+  /** The open Market tabs changed. */
+  | { type: 'tabs'; tabs: MarketId[] }
   /** Each pull names the Market and tab the view shows, so the update carries only what they draw. */
   | { type: 'pull'; wanted: Wanted }
   /** Honoured with the fixture Feed only, so Playwright can check worker recovery. */

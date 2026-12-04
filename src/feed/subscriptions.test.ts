@@ -1,0 +1,102 @@
+import { describe, expect, it } from 'vitest'
+import type { MarketEvent, MarketId } from './events.ts'
+import { startFeed } from './feed.ts'
+import { FALLBACK_INCREMENTS } from './increments.ts'
+import { fakeSockets, fakeTimers, heartbeat, snapshot } from './test-fakes.ts'
+
+function setup(markets: MarketId[]) {
+  const timers = fakeTimers()
+  const socket = fakeSockets(timers.now)
+  const events: MarketEvent[] = []
+  const feed = startFeed(
+    {
+      connect: socket.connect,
+      increments: FALLBACK_INCREMENTS,
+      now: timers.now,
+      schedule: timers.schedule,
+      random: () => 0,
+      markets,
+    },
+    (event) => events.push(event),
+  )
+  const states = () => events.flatMap((e) => (e.kind === 'connection' ? [e.state] : []))
+  return { timers, socket, events, feed, states }
+}
+
+/** The subscribe and unsubscribe messages for the Book and Trades, as sent. */
+const streams = (sent: unknown[]) =>
+  (sent as { type: string; channel: string; product_ids: string[] }[]).filter(
+    (m) => m.channel === 'level2' || m.channel === 'market_trades',
+  )
+
+describe('the Feed, as the streamed Markets change (seam 1, ADR 0018)', () => {
+  it('subscribes the Book and Trades of the wanted Markets only', () => {
+    const t = setup(['BTC-USD', 'SOL-USD'])
+    t.socket.last.handlers.open()
+    expect(streams(t.socket.last.sent)).toEqual([
+      { type: 'subscribe', product_ids: ['BTC-USD', 'SOL-USD'], channel: 'market_trades' },
+      { type: 'subscribe', product_ids: ['BTC-USD', 'SOL-USD'], channel: 'level2' },
+    ])
+  })
+
+  it('subscribes a Market that joins and unsubscribes one that leaves, on the same connection', () => {
+    const t = setup(['BTC-USD', 'ETH-USD'])
+    t.socket.last.handlers.open()
+    t.socket.last.sent.length = 0
+    t.feed.stream(['BTC-USD', 'SOL-USD'])
+    expect(t.socket.sockets).toHaveLength(1)
+    expect(streams(t.socket.last.sent)).toEqual([
+      { type: 'subscribe', product_ids: ['SOL-USD'], channel: 'market_trades' },
+      { type: 'subscribe', product_ids: ['SOL-USD'], channel: 'level2' },
+      { type: 'unsubscribe', product_ids: ['ETH-USD'], channel: 'market_trades' },
+      { type: 'unsubscribe', product_ids: ['ETH-USD'], channel: 'level2' },
+    ])
+    t.socket.last.sent.length = 0
+    t.feed.stream(['SOL-USD', 'BTC-USD'])
+    expect(t.socket.last.sent).toEqual([])
+  })
+
+  it('sends nothing while disconnected, and subscribes the set as it is when the socket opens', () => {
+    const t = setup(['BTC-USD', 'ETH-USD'])
+    t.feed.stream(['ADA-USD'])
+    t.socket.last.handlers.open()
+    expect(streams(t.socket.last.sent)).toEqual([
+      { type: 'subscribe', product_ids: ['ADA-USD'], channel: 'market_trades' },
+      { type: 'subscribe', product_ids: ['ADA-USD'], channel: 'level2' },
+    ])
+  })
+
+  it('passes on no Book or Trades of a Market after it leaves, as some are still on the way', () => {
+    const t = setup(['BTC-USD', 'ETH-USD'])
+    t.socket.last.handlers.open()
+    t.socket.last.handlers.message(snapshot(0, 'BTC-USD'))
+    t.socket.last.handlers.message(snapshot(1, 'ETH-USD'))
+    t.feed.stream(['BTC-USD'])
+    t.socket.last.handlers.message(snapshot(2, 'ETH-USD'))
+    t.socket.last.handlers.message(heartbeat(3))
+    const books = t.events.flatMap((e) => (e.kind === 'book' ? [e.market] : []))
+    expect(books).toEqual(['BTC-USD', 'ETH-USD'])
+    // Its last Book is Stale, as nothing updates it; a message the Feed dropped is no Gap.
+    expect(t.events.filter((e) => e.kind === 'stale')).toEqual([
+      { kind: 'stale', receivedAt: 0, reason: 'left', markets: ['ETH-USD'] },
+    ])
+  })
+
+  it('makes a Market that joins Stale until its snapshot, the Connection state staying live', () => {
+    const t = setup(['BTC-USD'])
+    t.socket.last.handlers.open()
+    t.socket.last.handlers.message(snapshot(0, 'BTC-USD'))
+    t.feed.stream(['BTC-USD', 'SOL-USD'])
+    expect(t.events.filter((e) => e.kind === 'stale' || e.kind === 'increments').slice(1)).toEqual([
+      {
+        kind: 'increments',
+        receivedAt: 0,
+        market: 'SOL-USD',
+        increments: { price: '0.01', size: '0.00000001' },
+      },
+      { kind: 'stale', receivedAt: 0, reason: 'joined', markets: ['SOL-USD'] },
+    ])
+    t.socket.last.handlers.message(snapshot(1, 'SOL-USD'))
+    expect(t.states()).toEqual(['connecting', 'live'])
+  })
+})

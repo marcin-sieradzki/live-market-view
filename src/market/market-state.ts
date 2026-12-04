@@ -1,4 +1,6 @@
 import {
+  baseOf,
+  MARKET_NAMES,
   MARKETS,
   type Candle,
   type ConnectionState,
@@ -23,7 +25,7 @@ import {
 } from './trade-ring.ts'
 
 export type { Candle, ConnectionState, Increments, MarketEvent, MarketId }
-export { MARKETS }
+export { baseOf, MARKET_NAMES, MARKETS }
 export type { Trade } from './trade-ring.ts'
 export type { CandleSeries } from './candle-series.ts'
 export type { Book, Level } from './book.ts'
@@ -172,7 +174,8 @@ export function applyEvent(state: MarketState, event: MarketEvent): void {
       state.connection = event.state
       break
     case 'stale':
-      for (const data of Object.values(state.markets)) data.book.stale = true
+      for (const market of event.markets ?? marketsIn(state))
+        marketOf(state, market).book.stale = true
       if (event.reason === 'gap') state.gaps += 1
       break
     case 'heartbeat':
