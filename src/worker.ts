@@ -4,8 +4,9 @@
 import candlesFixtureUrl from '../fixtures/coinbase-candles-1m.json?url'
 import fixtureUrl from '../fixtures/coinbase-60s.ndjson?url'
 import { BACKFILL_PAGES, loadBackfill } from './feed/backfill.ts'
-import { MARKETS } from './feed/events.ts'
-import { startFeed, type Connect } from './feed/feed.ts'
+import type { MarketId } from './feed/events.ts'
+import { startFeed, type Connect, type Feed } from './feed/feed.ts'
+import { streamedMarkets } from './market/open-markets.ts'
 import { connectFixture, fixtureExchange, realSchedule } from './feed/fixture.ts'
 import { FALLBACK_INCREMENTS, loadIncrements } from './feed/increments.ts'
 import { COINBASE_URL, connectSocket } from './feed/socket.ts'
@@ -16,7 +17,7 @@ import { createSession } from './session/session.ts'
 declare const self: DedicatedWorkerGlobalScope
 
 const session = createSession()
-let feed: ToWorker & { type: 'start' } = { type: 'start', feed: 'live' }
+let feed: ToWorker & { type: 'start' } = { type: 'start', feed: 'live', tabs: [] }
 /** Stress mode's player, loaded only with `?stress=1` (ADR 0008). */
 let stress: import('./stress/stress-worker.ts').StressWorker | null = null
 type StressMessage = Extract<
@@ -31,6 +32,33 @@ const early: StressMessage[] = []
 let stressSettings: StressSettings | null = null
 
 const post = (message: FromWorker) => self.postMessage(message)
+
+/** The open Market tabs, and the Feed once it runs (ADR 0018). */
+let tabs: MarketId[] = []
+let running: Feed | null = null
+/** The Markets streamed now; each that joins backfills its 1-minute Candles. */
+let streamed: MarketId[] = []
+
+function backfill(market: MarketId) {
+  void loadBackfill({
+    market,
+    increments: increments[market],
+    pages: BACKFILL_PAGES,
+    fetcher: exchange,
+    now: Date.now,
+    onEvent: session.receive,
+  })
+}
+
+/** Streams the Open Markets and the Held Markets, and only those (ADR 0018). */
+function stream() {
+  // Before the Feed starts, it starts with the tabs as they are then.
+  if (!running) return
+  const next = streamedMarkets(tabs, [])
+  for (const market of next) if (!streamed.includes(market)) backfill(market)
+  streamed = next
+  running?.stream(next)
+}
 
 /** The Exchange API and increments the Feed started with: the Paper account catches up from them. */
 let exchange: typeof fetch = fetch
@@ -120,6 +148,7 @@ function onStressMessage(data: StressMessage): void {
 
 async function start(choice: ToWorker & { type: 'start' }) {
   feed = choice
+  tabs = choice.tabs
   if (choice.feed === 'stress') {
     if (!choice.recording) return startStressMode()
     return startStressMode(await fileFrom(choice.recording))
@@ -149,7 +178,8 @@ async function start(choice: ToWorker & { type: 'start' }) {
         handlers.message(text)
       },
     })
-  startFeed(
+  streamed = streamedMarkets(tabs, [])
+  running = startFeed(
     {
       connect: counted,
       increments,
@@ -157,20 +187,12 @@ async function start(choice: ToWorker & { type: 'start' }) {
       schedule: realSchedule,
       random: Math.random,
       restarted: choice.restarted,
+      markets: streamed,
     },
     session.receive,
   )
-  // Both Markets at once, each paging back one request at a time, well inside the API's limits.
-  for (const market of MARKETS) {
-    void loadBackfill({
-      market,
-      increments: increments[market],
-      pages: BACKFILL_PAGES,
-      fetcher: exchange,
-      now: Date.now,
-      onEvent: session.receive,
-    })
-  }
+  // Each Market at once, each paging back one request at a time, well inside the API's limits.
+  for (const market of streamed) backfill(market)
 }
 
 async function exportRecording() {
@@ -214,6 +236,10 @@ self.onmessage = (message: MessageEvent<ToWorker>) => {
       break
     case 'replay':
       session.command(data.command)
+      break
+    case 'tabs':
+      tabs = data.tabs
+      stream()
       break
     case 'paper':
       void trade(data)

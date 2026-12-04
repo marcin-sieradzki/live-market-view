@@ -1,5 +1,4 @@
-import type { AccountView, Increments, MarketId } from '../session/protocol.ts'
-import { BASE } from './account-panel.ts'
+import { baseOf, type AccountView, type Increments, type MarketId } from '../session/protocol.ts'
 import { priceY, type ChartLayout } from './chart-painter.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import { formatMoney } from './money.ts'
@@ -30,7 +29,7 @@ export function chartLines(
 ): ChartLine[] {
   if (!account || !steps) return []
   const lines: ChartLine[] = []
-  const size = (units: number) => `${formatUnitsTo(units, steps.size, 5)} ${BASE[market]}`
+  const size = (units: number) => `${formatUnitsTo(units, steps.size, 5)} ${baseOf(market)}`
   const position = account.positions.find((p) => p.market === market)
   if (position) {
     const { side, entry } = position

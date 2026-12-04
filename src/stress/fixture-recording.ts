@@ -1,6 +1,5 @@
 // Wiring for Stress mode (ADR 0009: outside the four layers, like src/worker.ts).
 import { BACKFILL_PAGES, loadBackfill } from '../feed/backfill.ts'
-import { MARKETS } from '../feed/events.ts'
 import { startFeed, type Connect } from '../feed/feed.ts'
 import { connectFixture, fixtureExchange } from '../feed/fixture.ts'
 import { FALLBACK_INCREMENTS } from '../feed/increments.ts'
@@ -55,7 +54,8 @@ export async function recordFixture(fixtureText: string, candlesText: string): P
     applyEvent(live, event)
   }
   const exchange = fixtureExchange(candlesText)
-  for (const market of MARKETS) {
+  // The fixture holds BTC-USD and ETH-USD only; Stress mode keeps replaying those two (ADR 0018).
+  for (const market of ['BTC-USD', 'ETH-USD'] as const) {
     await loadBackfill({
       market,
       increments: FALLBACK_INCREMENTS[market],

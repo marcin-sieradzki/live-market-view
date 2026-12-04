@@ -2,13 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   applyEvent,
   createMarketState,
-  MARKETS,
   type MarketEvent,
   type MarketState,
 } from '../market/market-state.ts'
 import { createRecording, playTo, record, recordingSpan, replayFrom } from './recording.ts'
 import { decodeRecording, encodeRecording, RECORDING_FILE_VERSION } from './recording-file.ts'
-import { events, realShaped, recordLive, seen, T0 } from './test-events.ts'
+import { events, realShaped, recordLive, seen, T0, TWO } from './test-events.ts'
 
 describe('a Recording file', () => {
   it('round-trips a Recording exactly: every Playhead replays to the same state', async () => {
@@ -124,7 +123,7 @@ describe('a Recording file', () => {
     }
     const mid = { 'BTC-USD': 5_696_243, 'ETH-USD': 159_672 }
     let seq = 0
-    for (const market of MARKETS) {
+    for (const market of TWO) {
       const bids: number[] = []
       const asks: number[] = []
       for (let i = 1; i <= 5000; i += 1) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { topLevels } from '../market/book.ts'
-import { applyEvent, createMarketState, MARKETS, type MarketEvent } from '../market/market-state.ts'
+import { applyEvent, createMarketState, type MarketEvent } from '../market/market-state.ts'
 import {
   createRecording,
   playTo,
@@ -9,7 +9,7 @@ import {
   recordingSpan,
   replayFrom,
 } from './recording.ts'
-import { events, realShaped, recordLive, seen, T0 } from './test-events.ts'
+import { events, realShaped, recordLive, seen, T0, TWO } from './test-events.ts'
 
 describe('Replay of a Recording', () => {
   it('gives the same Book, Trades and Candles as live for the same events', () => {
@@ -134,7 +134,7 @@ describe('the Recording’s window', () => {
       bids.push(5_000_000 - i, i)
       asks.push(5_000_000 + i, i)
     }
-    for (const market of MARKETS) {
+    for (const market of TWO) {
       const e: MarketEvent = {
         kind: 'book',
         seq,
@@ -157,7 +157,7 @@ describe('the Recording’s window', () => {
           kind: 'book',
           seq,
           receivedAt: T0 + s * 1000 + m * 27,
-          market: MARKETS[m % 2]!,
+          market: TWO[m % 2]!,
           snapshot: false,
           bids: pairs,
           asks: [],
@@ -172,7 +172,7 @@ describe('the Recording’s window', () => {
           kind: 'trade',
           seq,
           receivedAt: at,
-          market: MARKETS[t % 2]!,
+          market: TWO[t % 2]!,
           tradeId: seq,
           price: 5_000_000,
           size: 7_000,

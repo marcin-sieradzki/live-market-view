@@ -322,6 +322,7 @@ export function startFrameLoop(
       faults: restarted ? {} : faults,
       // Stress mode plays the file itself rather than replaying it.
       recording: feed === 'stress' ? recordingUrl : undefined,
+      tabs: useUi.getState().tabs,
     }
     worker.postMessage(start)
     pulling = false
@@ -376,6 +377,11 @@ export function startFrameLoop(
     }, wait)
   }
   spawn(false)
+  // The open tabs decide what streams (ADR 0018); the worker hears of every change.
+  useUi.subscribe((state, before) => {
+    if (state.tabs !== before.tabs)
+      worker.postMessage({ type: 'tabs', tabs: state.tabs } satisfies ToWorker)
+  })
 
   // P reads the selected Market's one-line summary (ADR 0014).
   const onKey = (event: KeyboardEvent) => {

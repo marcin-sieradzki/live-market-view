@@ -1,9 +1,27 @@
 import { create } from 'zustand'
-import type { Interval, MarketId, Panel, ReplaySpeed, StressSettings } from '../session/protocol.ts'
+import {
+  changeTabs,
+  firstVisit,
+  type Interval,
+  type MarketId,
+  type OpenMarkets,
+  type Panel,
+  type ReplaySpeed,
+  type StressSettings,
+} from '../session/protocol.ts'
+import { trading } from './trading-bridge.ts'
 import { initialTheme, keepTheme, onSystemTheme, showTheme, type Theme } from './theme.ts'
 
+/** Markets where the Paper account has a Position or a resting Order (ADR 0018). */
+export function heldMarkets(): MarketId[] {
+  const account = trading.account
+  if (!account) return []
+  return [...account.positions.map((p) => p.market), ...account.orders.map((o) => o.market)]
+}
+
 /** UI state a person changes; live market data never enters it (ADR 0016). */
-interface UiState {
+interface UiState extends OpenMarkets {
+  /** The Market on screen: one of the open tabs. */
   market: MarketId
   interval: Interval
   /** The side panel's open tab. */
@@ -22,7 +40,13 @@ interface UiState {
   trading: boolean
   /** Stress mode's load and switches (ADR 0008); null outside Stress mode (`?stress=1`). */
   stress: StressSettings | null
-  setMarket(market: MarketId): void
+  /** The Market picker is open. */
+  picking: boolean
+  setPicking(picking: boolean): void
+  /** Opens a Market's tab, or switches to it, and puts it on screen (ADR 0018). */
+  openMarket(market: MarketId): void
+  /** Closes a tab, never the last; closing the one on screen shows its neighbour. */
+  closeMarket(market: MarketId): void
   setInterval(interval: Interval): void
   setPanel(panel: Panel): void
   chooseTheme(theme: Theme): void
@@ -34,8 +58,11 @@ interface UiState {
 const start = initialTheme()
 showTheme(start.theme)
 
-export const useUi = create<UiState>()((set) => ({
+export const useUi = create<UiState>()((set, get) => ({
+  ...firstVisit(),
   market: 'BTC-USD',
+  picking: false,
+  setPicking: (picking) => set({ picking }),
   interval: '1m',
   panel: 'book',
   theme: start.theme,
@@ -47,7 +74,16 @@ export const useUi = create<UiState>()((set) => ({
   following: true,
   trading: false,
   stress: null,
-  setMarket: (market) => set({ market }),
+  openMarket: (market) =>
+    set({ ...changeTabs(get(), heldMarkets(), { do: 'open', market, at: Date.now() }), market }),
+  closeMarket: (market) => {
+    const { tabs, market: shown } = get()
+    const next = changeTabs(get(), heldMarkets(), { do: 'close', market })
+    if (next.tabs === tabs) return
+    const index = tabs.indexOf(market)
+    const neighbour = next.tabs[Math.min(index, next.tabs.length - 1)]!
+    set({ ...next, market: shown === market ? neighbour : shown })
+  },
   setInterval: (interval) => set({ interval }),
   setPanel: (panel) => set({ panel }),
   chooseTheme: (theme) => {
