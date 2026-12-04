@@ -122,6 +122,8 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
   let movedAt = 0
   let reset = false
   let sentClock: SessionClock | null = null
+  /** The Paper account as last valued, for the Held Markets. */
+  let valued: AccountView | undefined
   /** A Recording loaded from a file, replayed instead of this Session's own until Back to live. */
   let file: (SavedRecording & { name: string }) | null = null
 
@@ -244,6 +246,14 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
         return { filled: false, reason: REPLAY_REFUSAL }
       return command.do === 'exits' ? paper.exits(command, live) : paper.trade(command, live)
     },
+    /**
+     * The Held Markets (ADR 0018): those where the Paper account, as last valued, has a Position
+     * or a resting Order. They stream with their tab closed.
+     */
+    held(): MarketId[] {
+      const markets = [...(valued?.positions ?? []), ...(valued?.orders ?? [])].map((p) => p.market)
+      return [...new Set(markets)]
+    },
     /** The ticket's inputs, estimated against the live Book in each Frame update (ADR 0017). */
     setTicket(next: Ticket | null): void {
       ticket = next
@@ -265,7 +275,8 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
     /** What changed since the last pull, for the tab and Market the view shows. */
     takeFrameUpdate(wanted?: Wanted): FrameUpdate | null {
       advance()
-      let update = updater.take(replay ? replay.state : live, received, wanted, paper?.value(live))
+      valued = paper?.value(live)
+      let update = updater.take(replay ? replay.state : live, received, wanted, valued)
       received.messages = 0
       received.events = 0
       // The tabs and the picker show live figures whatever the view shows (ADR 0018).

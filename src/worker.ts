@@ -35,6 +35,8 @@ const post = (message: FromWorker) => self.postMessage(message)
 
 /** The open Market tabs, and the Feed once it runs (ADR 0018). */
 let tabs: MarketId[] = []
+/** The Held Markets, from the Paper account as the Session last valued it. */
+let held: MarketId[] = []
 let running: Feed | null = null
 /** The Markets streamed now; each that joins backfills its 1-minute Candles. */
 let streamed: MarketId[] = []
@@ -54,7 +56,7 @@ function backfill(market: MarketId) {
 function stream() {
   // Before the Feed starts, it starts with the tabs as they are then.
   if (!running) return
-  const next = streamedMarkets(tabs, [])
+  const next = streamedMarkets(tabs, held)
   for (const market of next) if (!streamed.includes(market)) backfill(market)
   streamed = next
   running?.stream(next)
@@ -178,7 +180,7 @@ async function start(choice: ToWorker & { type: 'start' }) {
         handlers.message(text)
       },
     })
-  streamed = streamedMarkets(tabs, [])
+  streamed = streamedMarkets(tabs, held)
   running = startFeed(
     {
       connect: counted,
@@ -259,6 +261,12 @@ self.onmessage = (message: MessageEvent<ToWorker>) => {
     case 'pull': {
       stress?.wanted(data.wanted)
       const update = session.takeFrameUpdate(data.wanted)
+      // A Position or resting Order keeps its Market streaming, tab or not (ADR 0018).
+      const holding = session.held()
+      if (holding.join() !== held.join()) {
+        held = holding
+        stream()
+      }
       // Stress mode's live state is a Recording: the account never sees it (ADR 0017).
       if (update?.connection === 'live' && feed.feed !== 'stress') void loadPaper()
       post({ type: 'update', update })

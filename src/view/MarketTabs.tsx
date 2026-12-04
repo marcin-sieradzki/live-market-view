@@ -52,6 +52,14 @@ export function MarketTabs() {
                 data-direction="flat"
                 className="font-number text-[11.5px] tabular-nums data-[direction=down]:text-down data-[direction=up]:text-up"
               />
+              <span
+                data-ticker-part="held"
+                data-sign="flat"
+                hidden
+                role="img"
+                aria-label="Held"
+                className="size-2 shrink-0 rounded-full bg-mut data-[sign=down]:bg-down data-[sign=up]:bg-up"
+              />
               {tabs.length > 1 && (
                 // Not a button of its own: a tablist holds only tabs. Delete closes it by keyboard.
                 <span

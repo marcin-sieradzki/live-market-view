@@ -26,6 +26,7 @@ import { cn } from './cn.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import { exitsFrom, PRICE_INPUT } from './exits.ts'
 import { formatMoney, parsePrice } from './money.ts'
+import { attachTicker } from './tickers.ts'
 import { resetPaper, sendPaper, sendTicket } from './paper-commands.ts'
 import {
   attachEstimate,
@@ -331,6 +332,16 @@ function Ticket() {
           {off}
         </p>
       )}
+      <p
+        ref={attachTicker}
+        data-ticker={market}
+        className="m-0 flex items-baseline justify-between gap-2 text-[12px] text-mut"
+      >
+        <span className="font-number text-[13px] font-semibold text-fg">{market}</span>
+        <span>
+          Mid <span data-ticker-part="mid" className="font-number text-fg tabular-nums" />
+        </span>
+      </p>
       <fieldset
         disabled={off !== null}
         className="m-0 flex min-w-0 flex-col gap-2.5 border-0 p-0 disabled:opacity-50"

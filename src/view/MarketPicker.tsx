@@ -47,6 +47,7 @@ export default function MarketPicker() {
                   <span className="font-semibold">{market}</span>
                   <span className="truncate text-[11.5px] text-mut">
                     {MARKET_NAMES[market]} · {status(market, shown, tabs)}
+                    <span data-ticker-part="holding" />
                   </span>
                 </span>
                 <span className="flex flex-col items-end">
