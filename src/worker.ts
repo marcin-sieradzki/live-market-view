@@ -96,6 +96,15 @@ const loadPaper = () => {
   ))
 }
 
+/** Each Market's last hour of 1-minute closes, for the picker's lines (ADR 0018). */
+async function sparklines() {
+  // In the trading chunk's Candle fetcher, so the first load carries no second one.
+  const { hourCloses } = await import('./feed/trading-candles.ts')
+  hourCloses(increments, exchange, Date.now(), (market, closes) =>
+    post({ type: 'sparkline', market, closes }),
+  )
+}
+
 async function trade(data: ToWorker & { type: 'paper' }) {
   // Stress mode plays a Recording through the live state: nothing there is the real Market.
   if (feed.feed === 'stress') {
@@ -242,6 +251,9 @@ self.onmessage = (message: MessageEvent<ToWorker>) => {
     case 'tabs':
       tabs = data.tabs
       stream()
+      break
+    case 'sparklines':
+      void sparklines()
       break
     case 'paper':
       void trade(data)

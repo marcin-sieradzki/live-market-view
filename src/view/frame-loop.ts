@@ -256,6 +256,7 @@ export function startFrameLoop(
     const data = message.data
     if (data.type === 'recording') return saveRecording(data.bytes)
     if (data.type === 'paper') return trading.view?.reply(data.id, data.result)
+    if (data.type === 'sparkline') return trading.sparkline?.(data.market, data.closes)
     if (data.type === 'loaded') {
       const { setReplay, setFileError } = useUi.getState()
       if (data.error) {

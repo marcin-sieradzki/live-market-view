@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { candlesSince } from './trading-candles.ts'
+import { candlesSince, hourCloses } from './trading-candles.ts'
 import { FALLBACK_INCREMENTS } from './increments.ts'
 
 // Seam 7's input: the Exchange API's 1-minute Candles for the time the tab was closed.
@@ -61,5 +61,26 @@ describe('Candles since the save', () => {
     const got = await candlesSince({ ...btc, from: SAVED, to: now, fetcher, pages: 3 })
     expect(urls).toHaveLength(3)
     expect(got.complete).toBe(false)
+  })
+})
+
+describe('the Market picker’s last hour (ADR 0018)', () => {
+  it('sends each Market’s 1-minute closes for the hour, and none for a failed request', async () => {
+    const now = SAVED + 90 * MINUTE
+    const ok = exchange(now).fetcher
+    const fetcher = ((input: string) =>
+      input.includes('/SOL-USD/')
+        ? Promise.reject(new Error('offline'))
+        : ok(input)) as typeof fetch
+    const sent = new Map<string, number[]>()
+    await new Promise<void>((done) => {
+      hourCloses(FALLBACK_INCREMENTS, fetcher, now, (market, closes) => {
+        sent.set(market, closes)
+        if (sent.size === 10) done()
+      })
+    })
+    expect(sent.get('SOL-USD')).toEqual([])
+    expect(sent.get('BTC-USD')).toHaveLength(60)
+    expect(new Set(sent.get('BTC-USD'))).toEqual(new Set([10_000]))
   })
 })

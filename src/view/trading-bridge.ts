@@ -41,5 +41,7 @@ export const trading = {
   /** What the account did by itself, from Frame updates, until the trading chunk tells it. */
   news: [] as News[],
   post: null as ((message: ToWorker) => void) | null,
+  /** The Market picker's hand for each Market's 1-hour closes as they come (ADR 0018). */
+  sparkline: null as ((market: MarketId, closes: number[]) => void) | null,
   view: null as TradingView | null,
 }
