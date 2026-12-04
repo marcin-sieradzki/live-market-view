@@ -13,6 +13,7 @@ import {
   attachRecordingText,
   attachScriptText,
 } from './status-bar.ts'
+import { attachStreamedText } from './tickers.ts'
 
 const LONG_FRAMES = longFramesSupported()
 
@@ -50,6 +51,9 @@ export function StatusBar() {
       <span className="inline-flex items-center gap-[7px]">
         <span aria-hidden="true" className="size-2 flex-none rounded-full bg-down" />
         Recording <span ref={attachRecordingText}>—</span>
+      </span>
+      <span ref={attachStreamedText} className="text-mut">
+        Book and Trades for 0 of 10 Markets
       </span>
       <span className="ms-auto inline-flex items-center gap-2">
         <Label>FPS</Label>

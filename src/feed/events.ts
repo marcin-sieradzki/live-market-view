@@ -63,6 +63,17 @@ export interface Candle {
   volume: number
 }
 
+/** What the `ticker` channel says of a Market: prices in ticks, volume in size units (ADR 0011). */
+export interface Ticker {
+  price: number
+  /** The change over 24 hours, in hundredths of a percent. */
+  change: number
+  /** Traded over 24 hours, in size units. */
+  volume: number
+  bid: number
+  ask: number
+}
+
 /** `seq` is the Feed's sequence number, carried so a skipped one can be found (ADR 0007). */
 export type MarketEvent =
   | {
@@ -96,8 +107,12 @@ export type MarketEvent =
       asks: number[]
     }
   | { kind: 'heartbeat'; seq: number; receivedAt: number; counter: number }
+  /** One Market's `ticker` figures, which every one of the ten gets (ADR 0018). */
+  | ({ kind: 'ticker'; seq: number; receivedAt: number; market: MarketId } & Ticker)
   | { kind: 'increments'; receivedAt: number; market: MarketId; increments: Increments }
   | { kind: 'connection'; receivedAt: number; state: ConnectionState }
+  /** The Markets whose Book and Trades stream from now on (ADR 0018). */
+  | { kind: 'streams'; receivedAt: number; markets: MarketId[] }
   /**
    * Every Book, or only those of `markets`, is Stale until its next snapshot; logged so Replay
    * shows Gaps too (ADR 0007).

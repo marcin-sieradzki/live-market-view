@@ -2,6 +2,7 @@ import { Button } from '@ui-sdk/react/button'
 import { Tabs, TabsList, TabsTab } from '@ui-sdk/react/tabs'
 import { lazy, Suspense } from 'react'
 import { baseOf, MARKETS, type MarketId } from '../session/protocol.ts'
+import { attachTicker } from './tickers.ts'
 import { useUi } from './ui-store.ts'
 
 // The Market picker loads in its own chunk on first open, with a cap of its own (ADR 0018).
@@ -36,7 +37,8 @@ export function MarketTabs() {
             <TabsTab
               key={id}
               value={id}
-              data-market-tab={id}
+              ref={attachTicker}
+              data-ticker={id}
               aria-keyshortcuts={tabs.length > 1 ? 'Delete' : undefined}
               onKeyDown={(event) => {
                 if (event.key === 'Delete' || event.key === 'Backspace') closeMarket(id)
@@ -44,9 +46,9 @@ export function MarketTabs() {
               className="side-tab group/tab flex h-9 shrink-0 items-center gap-2 border-0 bg-transparent ps-3 pe-2 text-[13px] text-mut hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 data-[selected]:text-fg"
             >
               <span className="font-number font-semibold">{baseOf(id)}</span>
-              <span data-tab="price" className="font-number text-[12px] tabular-nums" />
+              <span data-ticker-part="price" className="font-number text-[12px] tabular-nums" />
               <span
-                data-tab="change"
+                data-ticker-part="change"
                 data-direction="flat"
                 className="font-number text-[11.5px] tabular-nums data-[direction=down]:text-down data-[direction=up]:text-up"
               />

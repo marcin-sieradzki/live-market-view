@@ -59,7 +59,7 @@ describe('the Feed, when messages go missing (ADR 0007)', () => {
     t.socket.last.handlers.message(heartbeat(3))
     t.timers.advance(1000)
     t.socket.last.handlers.open()
-    expect(t.socket.last.sent).toHaveLength(3)
+    expect(t.socket.last.sent).toHaveLength(4)
     expect(t.states().at(-1)).toBe('stale')
     // The sequence restarts at 0 on the new connection.
     t.socket.last.handlers.message(snapshot(0, 'BTC-USD'))

@@ -48,3 +48,7 @@ Ranked by 24h volume × last price from `GET /products/stats` on the Exchange AP
 | SUI-USD  | Sui           | 30M              | 0.0001          | 0.1            |
 | LINK-USD | Chainlink     | 23M              | 0.001           | 0.01           |
 | ADA-USD  | Cardano       | 21M              | 0.00001         | 0.00000001     |
+
+## Ticker (not yet checked)
+
+The `ticker` channel is subscribed for all ten Markets (ADR 0018). `fixtures/coinbase-ticker.ndjson` was written on 2026-12-04 from Coinbase's documented message shape, not captured: `{"channel":"ticker","sequence_num",…,"events":[{"type":"snapshot"|"update","tickers":[{"type":"ticker","product_id","price","volume_24_h","low_24_h","high_24_h","price_percent_chg_24_h","best_bid","best_bid_quantity","best_ask","best_ask_quantity",…}]}]}`. It still has to be checked against a real browser capture, like the samples above; the adapter reads `price`, `volume_24_h`, `price_percent_chg_24_h`, `best_bid` and `best_ask`.

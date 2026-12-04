@@ -268,6 +268,13 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
       let update = updater.take(replay ? replay.state : live, received, wanted, paper?.value(live))
       received.messages = 0
       received.events = 0
+      // The tabs and the picker show live figures whatever the view shows (ADR 0018).
+      const { tickers, streamed } = updater.live(live, now())
+      if (tickers || streamed) {
+        update ??= { markets: {} }
+        if (tickers) update.tickers = tickers
+        if (streamed) update.streamed = streamed
+      }
       const estimate = paper && ticket ? paper.estimate(ticket, live) : null
       const estimateJson = estimate && JSON.stringify(estimate)
       if (estimateJson !== sentEstimate) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { MarketEvent, MarketId } from './events.ts'
+import { MARKETS, type MarketEvent, type MarketId } from './events.ts'
 import { startFeed } from './feed.ts'
 import { FALLBACK_INCREMENTS } from './increments.ts'
 import { fakeSockets, fakeTimers, heartbeat, snapshot } from './test-fakes.ts'
@@ -87,16 +87,35 @@ describe('the Feed, as the streamed Markets change (seam 1, ADR 0018)', () => {
     t.socket.last.handlers.open()
     t.socket.last.handlers.message(snapshot(0, 'BTC-USD'))
     t.feed.stream(['BTC-USD', 'SOL-USD'])
-    expect(t.events.filter((e) => e.kind === 'stale' || e.kind === 'increments').slice(1)).toEqual([
-      {
-        kind: 'increments',
-        receivedAt: 0,
-        market: 'SOL-USD',
-        increments: { price: '0.01', size: '0.00000001' },
-      },
+    expect(t.events.filter((e) => e.kind === 'stale' || e.kind === 'streams').slice(1)).toEqual([
+      { kind: 'streams', receivedAt: 0, markets: ['BTC-USD', 'SOL-USD'] },
       { kind: 'stale', receivedAt: 0, reason: 'joined', markets: ['SOL-USD'] },
     ])
     t.socket.last.handlers.message(snapshot(1, 'SOL-USD'))
     expect(t.states()).toEqual(['connecting', 'live'])
+  })
+
+  it('subscribes the ticker of all ten Markets, whichever stream in full', () => {
+    const t = setup(['ETH-USD'])
+    t.socket.last.handlers.open()
+    expect(t.socket.last.sent).toContainEqual({
+      type: 'subscribe',
+      product_ids: [...MARKETS],
+      channel: 'ticker',
+    })
+  })
+
+  it('says which Markets stream, at the start and as they change', () => {
+    const t = setup(['ETH-USD'])
+    t.feed.stream(['ETH-USD', 'ADA-USD'])
+    expect(t.events.filter((e) => e.kind === 'streams')).toEqual([
+      { kind: 'streams', receivedAt: 0, markets: ['ETH-USD'] },
+      { kind: 'streams', receivedAt: 0, markets: ['ETH-USD', 'ADA-USD'] },
+    ])
+  })
+
+  it('gives every Market’s increments at the start, so ticker prices can be read', () => {
+    const t = setup(['ETH-USD'])
+    expect(t.events.filter((e) => e.kind === 'increments')).toHaveLength(10)
   })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import samples from '../../fixtures/coinbase-samples.ndjson?raw'
-import type { MarketEvent } from './events.ts'
+import { MARKETS, type MarketEvent } from './events.ts'
 import { startFeed, type Connect } from './feed.ts'
 import { FALLBACK_INCREMENTS } from './increments.ts'
 import { fakeSockets, fakeTimers, heartbeat } from './test-fakes.ts'
@@ -27,6 +27,7 @@ describe('the Feed', () => {
     socket.last.handlers.open()
     expect(socket.last.sent).toEqual([
       { type: 'subscribe', product_ids: ['BTC-USD', 'ETH-USD'], channel: 'heartbeats' },
+      { type: 'subscribe', product_ids: [...MARKETS], channel: 'ticker' },
       { type: 'subscribe', product_ids: ['BTC-USD', 'ETH-USD'], channel: 'market_trades' },
       { type: 'subscribe', product_ids: ['BTC-USD', 'ETH-USD'], channel: 'level2' },
     ])
@@ -48,15 +49,10 @@ describe('the Feed', () => {
     socket.last.handlers.close()
     expect(
       events
-        .filter((e) => e.kind !== 'heartbeat')
+        .filter((e) => e.kind !== 'heartbeat' && e.kind !== 'streams')
+        .filter((e) => e.kind !== 'increments' || e.market === 'ETH-USD')
         .map((e) => (e.kind === 'trade' ? [e.kind, e.price, e.receivedAt] : e)),
     ).toEqual([
-      {
-        kind: 'increments',
-        receivedAt: 1000,
-        market: 'BTC-USD',
-        increments: FALLBACK_INCREMENTS['BTC-USD'],
-      },
       {
         kind: 'increments',
         receivedAt: 1000,

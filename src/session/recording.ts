@@ -180,8 +180,10 @@ function append(chunk: Chunk, event: MarketEvent): void {
       break
     case 'backfill':
     case 'heartbeat':
+    case 'ticker':
     case 'increments':
     case 'connection':
+    case 'streams':
     case 'stale':
       chunk.kind[i] = OTHER
       chunk.ref[i] = chunk.others.length
@@ -208,7 +210,9 @@ export function record(recording: Recording, event: MarketEvent, live: MarketSta
     while (chunks.length > 1 && chunks[1]!.start <= recording.end - WINDOW_MS) chunks.shift()
   }
   switch (event.kind) {
+    // Ticker figures feed the tabs and the picker, which show live in Replay too.
     case 'heartbeat':
+    case 'ticker':
       return
     case 'increments':
       recording.increments[event.market] = event
@@ -219,6 +223,7 @@ export function record(recording: Recording, event: MarketEvent, live: MarketSta
     case 'trade':
     case 'book':
     case 'connection':
+    case 'streams':
     case 'stale':
       append(chunks.at(-1)!, event)
       return
