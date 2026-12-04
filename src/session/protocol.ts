@@ -85,6 +85,8 @@ export type ToWorker =
     }
   /** The open Market tabs changed. */
   | { type: 'tabs'; tabs: MarketId[] }
+  /** The Market picker opened for the first time: fetch each Market's last hour (ADR 0018). */
+  | { type: 'sparklines' }
   /** Each pull names the Market and tab the view shows, so the update carries only what they draw. */
   | { type: 'pull'; wanted: Wanted }
   /** Honoured with the fixture Feed only, so Playwright can check worker recovery. */
@@ -138,3 +140,5 @@ export type FromWorker =
    * not be, and why.
    */
   | { type: 'loaded'; name: string; error?: string; stress?: true }
+  /** A Market's 1-minute closes for the last hour, in ticks; empty when the fetch failed. */
+  | { type: 'sparkline'; market: MarketId; closes: number[] }

@@ -5,11 +5,13 @@ import {
   SegmentedControlItem,
 } from '@ui-sdk/react/segmented-control'
 import { Toggle } from '@ui-sdk/react/toggle'
-import { useState, type KeyboardEvent } from 'react'
+import { useEffect, useState, type KeyboardEvent } from 'react'
 import { MARKETS, type MarketId, type TickerView } from '../session/protocol.ts'
 import { MARKET_NAMES } from './market-names.ts'
 import { alsoPaint, attachTicker, streamed, tickers, write } from './tickers.ts'
+import { trading } from './trading-bridge.ts'
 import { pickerRows, type PickerFilter } from './picker-rows.ts'
+import { extendLine, sparkPath, type Line } from './sparkline.ts'
 import { heldMarkets, useUi } from './ui-store.ts'
 
 /** 24h volume in USD, to rank Markets by: base volume times price, both in their units. */
@@ -27,8 +29,30 @@ function volumeText(ticker: TickerView | undefined): string {
   return ticker?.increments ? '$' + compact.format(volumeUsd(ticker)) : '—'
 }
 
+// Each Market's last hour, fetched by the worker on the picker's first open (ADR 0018).
+const lines: Partial<Record<MarketId, Line>> = {}
+let asked = false
+const minuteNow = () => Math.floor(Date.now() / 60_000)
+
+/** Draws a row's line, ending at the ticker's price; it stays empty until its Candles come. */
+function drawLine(holder: Element, ticker: TickerView | undefined): void {
+  const path = holder.querySelector('[data-ticker-part="spark"]')
+  const line = lines[(holder as HTMLElement).dataset.ticker as MarketId]
+  if (!path || !line) return
+  const last = ticker?.price ?? line.closes.at(-1) ?? 0
+  const d = sparkPath(extendLine(line, last, minuteNow()), 60, 20)
+  if (path.getAttribute('d') !== d) path.setAttribute('d', d)
+}
+
+trading.sparkline = (market, closes) => {
+  lines[market] = { closes, minute: minuteNow() }
+  const holder = document.querySelector(`[data-row][data-ticker="${market}"]`)
+  if (holder) drawLine(holder, tickers[market])
+}
+
 alsoPaint((holder, ticker) => {
   write(holder.querySelector('[data-ticker-part="volume"]'), volumeText(ticker))
+  drawLine(holder, ticker)
 })
 
 /** What a row says of its Market: on screen, an open tab, or only on the ticker (ADR 0018). */
@@ -92,6 +116,11 @@ export default function MarketPicker() {
     held: heldMarkets(),
     volume: (market) => volumes[MARKETS.indexOf(market)]!,
   })
+  useEffect(() => {
+    if (asked) return
+    asked = true
+    trading.post?.({ type: 'sparklines' })
+  }, [])
   const pick = (market: MarketId) => {
     openMarket(market)
     setPicking(false)
@@ -155,7 +184,7 @@ export default function MarketPicker() {
                 ref={attachTicker}
                 data-ticker={market}
                 onClick={() => pick(market)}
-                className="font-number grid h-11 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 rounded-[8px] border-0 bg-transparent px-2 text-left text-[13px] text-fg tabular-nums hover:bg-raise disabled:opacity-50"
+                className="font-number grid h-11 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-3 rounded-[8px] border-0 bg-transparent px-2 text-left text-[13px] text-fg tabular-nums hover:bg-raise disabled:opacity-50"
               >
                 <span className="flex min-w-0 flex-col">
                   <span className="font-semibold">{market}</span>
@@ -164,6 +193,17 @@ export default function MarketPicker() {
                     <span data-ticker-part="holding" />
                   </span>
                 </span>
+                <svg
+                  viewBox="0 0 60 20"
+                  aria-hidden="true"
+                  className="h-5 w-[60px] overflow-visible"
+                >
+                  <path
+                    data-ticker-part="spark"
+                    className="fill-none stroke-current stroke-[1.2] text-mut"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </svg>
                 <span className="flex flex-col items-end">
                   <span data-ticker-part="price">—</span>
                   <span
