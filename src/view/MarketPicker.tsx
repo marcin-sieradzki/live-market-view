@@ -130,7 +130,7 @@ export default function MarketPicker() {
       <DialogContent
         initialFocus="#market-search"
         onKeyDown={moveFocus}
-        className="fixed inset-0 m-auto flex h-fit max-h-[80vh] w-[min(520px,calc(100vw-24px))] flex-col gap-2 rounded-[14px] border border-hair bg-panel p-3 text-fg shadow-[0_8px_24px_rgb(0_0_0/0.25)]"
+        className="fixed inset-0 flex h-full w-full flex-col gap-2 border-hair bg-panel p-3 text-fg sm:m-auto sm:h-fit sm:max-h-[80vh] sm:w-[min(520px,calc(100vw-24px))] sm:rounded-[14px] sm:border sm:shadow-[0_8px_24px_rgb(0_0_0/0.25)]"
       >
         <div className="flex items-center justify-between">
           <DialogTitle className="m-0 text-[15px] font-semibold">Markets</DialogTitle>
@@ -184,7 +184,7 @@ export default function MarketPicker() {
                 ref={attachTicker}
                 data-ticker={market}
                 onClick={() => pick(market)}
-                className="font-number grid h-11 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-3 rounded-[8px] border-0 bg-transparent px-2 text-left text-[13px] text-fg tabular-nums hover:bg-raise disabled:opacity-50"
+                className="font-number grid h-11 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] sm:grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-3 rounded-[8px] border-0 bg-transparent px-2 text-left text-[13px] text-fg tabular-nums hover:bg-raise disabled:opacity-50"
               >
                 <span className="flex min-w-0 flex-col">
                   <span className="font-semibold">{market}</span>
@@ -212,7 +212,7 @@ export default function MarketPicker() {
                     className="text-[11.5px] data-[direction=down]:text-down data-[direction=up]:text-up"
                   />
                 </span>
-                <span className="flex flex-col items-end">
+                <span className="hidden flex-col items-end sm:flex">
                   <span data-ticker-part="volume" className="text-mut">
                     —
                   </span>

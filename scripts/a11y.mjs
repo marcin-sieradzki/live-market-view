@@ -1,5 +1,5 @@
 // The axe check (ticket #13): the built app on the recorded Feed (ADR 0008), in both themes, on
-// each side tab and with the Book forced Stale by a fixture Gap. Exits 1 on any violation.
+// each side tab, with the Market picker open, and with the Book forced Stale by a fixture Gap. Exits 1 on any violation.
 // Needs a browser, so it runs on Marcin's computer and is not part of `npm run check`.
 // `npm run a11y` builds first.
 // The functions passed to page.evaluate run in the page.
@@ -57,6 +57,11 @@ for (const theme of ['light', 'dark']) {
     await page.waitForTimeout(500)
     failures.push(...(await audit(page, `${theme}, ${tab} tab`)))
   }
+  // The Market tabs and the Market picker (ADR 0018), opened by its shortcut.
+  await page.keyboard.press('/')
+  await page.getByRole('dialog', { name: 'Markets' }).waitFor()
+  failures.push(...(await audit(page, `${theme}, Market picker`)))
+  await page.keyboard.press('Escape')
   // A Gap 3 s in: the Book is Stale until the next snapshot rebuilds it (ADR 0007).
   await page.goto(`${base}?feed=fixture&gap=3`)
   await page.waitForFunction(
@@ -83,6 +88,11 @@ for (const theme of ['light', 'dark']) {
   failures.push(...(await audit(phone, `${theme}, phone, ticket sheet`)))
   await phone.keyboard.press('Escape')
   failures.push(...(await audit(phone, `${theme}, phone, Position`)))
+  // At 360 px the tabs are one scrolling strip and the picker a full-screen sheet (ADR 0018).
+  await phone.getByRole('button', { name: '+ Market' }).click()
+  await phone.getByRole('dialog', { name: 'Markets' }).waitFor()
+  failures.push(...(await audit(phone, `${theme}, phone, Market picker`)))
+  await phone.keyboard.press('Escape')
   await phone.close()
 }
 
