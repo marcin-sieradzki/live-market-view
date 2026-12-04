@@ -386,11 +386,15 @@ export function startFrameLoop(
       worker.postMessage({ type: 'tabs', tabs: state.tabs } satisfies ToWorker)
   })
 
-  // P reads the selected Market's one-line summary (ADR 0014).
+  // P reads the selected Market's one-line summary (ADR 0014); / opens the Market picker.
   const onKey = (event: KeyboardEvent) => {
-    if (event.key !== 'p' && event.key !== 'P') return
     if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return
     if (typing(event.target)) return
+    if (event.key === '/') {
+      event.preventDefault()
+      return useUi.getState().setPicking(true)
+    }
+    if (event.key !== 'p' && event.key !== 'P') return
     const market = useUi.getState().market
     const { increments, lastPrice, stats } = markets[market]
     announce([describeMarket(market, increments, lastPrice, stats, bestPrices(market), connection)])

@@ -9,6 +9,12 @@ import {
   type ReplaySpeed,
   type StressSettings,
 } from '../session/protocol.ts'
+import {
+  readSavedMarkets,
+  SAVED_MARKETS_KEY,
+  saveMarkets,
+  type SavedMarkets,
+} from './saved-markets.ts'
 import { trading } from './trading-bridge.ts'
 import { initialTheme, keepTheme, onSystemTheme, showTheme, type Theme } from './theme.ts'
 
@@ -47,6 +53,9 @@ interface UiState extends OpenMarkets {
   /** The Market the person had on screen before a file was loaded, to show again after it. */
   ownMarket: MarketId | null
   setReplayMarkets(markets: MarketId[] | null, recorded: MarketId[] | null): void
+  /** Starred Markets list first in the picker (ADR 0018). */
+  starred: MarketId[]
+  toggleStar(market: MarketId): void
   /** The Market picker is open. */
   picking: boolean
   setPicking(picking: boolean): void
@@ -65,9 +74,25 @@ interface UiState extends OpenMarkets {
 const start = initialTheme()
 showTheme(start.theme)
 
+function loadMarkets(): SavedMarkets | null {
+  try {
+    return readSavedMarkets(localStorage.getItem(SAVED_MARKETS_KEY))
+  } catch {
+    return null
+  }
+}
+
 export const useUi = create<UiState>()((set, get) => ({
   ...firstVisit(),
   market: 'BTC-USD',
+  starred: [],
+  ...loadMarkets(),
+  toggleStar: (market) =>
+    set(({ starred }) => ({
+      starred: starred.includes(market)
+        ? starred.filter((m) => m !== market)
+        : [...starred, market],
+    })),
   picking: false,
   setPicking: (picking) => set({ picking }),
   interval: '1m',
@@ -134,4 +159,24 @@ onSystemTheme((theme) => {
   if (useUi.getState().themeChosen) return
   showTheme(theme)
   useUi.setState({ theme })
+})
+
+// Open tabs, stars and the Market on screen are kept for the next visit (ADR 0016, 0018).
+useUi.subscribe((state, before) => {
+  const { tabs, usedAt, starred, market, ownMarket } = state
+  if (
+    tabs === before.tabs &&
+    usedAt === before.usedAt &&
+    starred === before.starred &&
+    market === before.market
+  )
+    return
+  try {
+    localStorage.setItem(
+      SAVED_MARKETS_KEY,
+      saveMarkets({ tabs, usedAt, starred, market: ownMarket ?? market }),
+    )
+  } catch {
+    // Private windows can refuse storage; the choices still hold for this visit.
+  }
 })
