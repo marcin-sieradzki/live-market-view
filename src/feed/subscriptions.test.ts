@@ -118,4 +118,49 @@ describe('the Feed, as the streamed Markets change (seam 1, ADR 0018)', () => {
     const t = setup(['ETH-USD'])
     expect(t.events.filter((e) => e.kind === 'increments')).toHaveLength(10)
   })
+
+  it('after a reconnect, resubscribes the Markets streamed now, not those it started with', () => {
+    const t = setup(['BTC-USD', 'ETH-USD'])
+    t.socket.last.handlers.open()
+    t.feed.stream(['ETH-USD', 'SOL-USD'])
+    t.socket.last.handlers.close()
+    t.timers.advance(1000)
+    t.socket.last.handlers.open()
+    expect(streams(t.socket.last.sent)).toEqual([
+      { type: 'subscribe', product_ids: ['ETH-USD', 'SOL-USD'], channel: 'market_trades' },
+      { type: 'subscribe', product_ids: ['ETH-USD', 'SOL-USD'], channel: 'level2' },
+    ])
+  })
+
+  it('on a Gap with four Markets streamed, marks all four Stale and stays stale until all four rebuild', () => {
+    const four = ['BTC-USD', 'SOL-USD', 'XRP-USD', 'ADA-USD'] as const
+    const t = setup([...four])
+    t.socket.last.handlers.open()
+    four.forEach((market, i) => t.socket.last.handlers.message(snapshot(i, market)))
+    t.socket.last.handlers.message(heartbeat(9))
+    expect(t.events.filter((e) => e.kind === 'stale').at(-1)).toEqual({
+      kind: 'stale',
+      receivedAt: 0,
+      reason: 'gap',
+    })
+    t.timers.advance(1000)
+    t.socket.last.handlers.open()
+    four.slice(0, 3).forEach((market, i) => t.socket.last.handlers.message(snapshot(i, market)))
+    expect(t.states().at(-1)).toBe('stale')
+    t.socket.last.handlers.message(snapshot(3, 'ADA-USD'))
+    expect(t.states().at(-1)).toBe('live')
+  })
+
+  it('stops waiting for the snapshot of a Market that left before it came', () => {
+    const t = setup(['BTC-USD', 'ETH-USD'])
+    t.socket.last.handlers.open()
+    t.socket.last.handlers.message(snapshot(0, 'BTC-USD'))
+    t.socket.last.handlers.message(heartbeat(2))
+    t.timers.advance(1000)
+    t.socket.last.handlers.open()
+    t.socket.last.handlers.message(snapshot(0, 'BTC-USD'))
+    expect(t.states().at(-1)).toBe('stale')
+    t.feed.stream(['BTC-USD'])
+    expect(t.states().at(-1)).toBe('live')
+  })
 })
