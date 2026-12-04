@@ -77,12 +77,12 @@ export function startFeed(options: FeedOptions, onEvent: (event: MarketEvent) =>
   const { increments, now, schedule, random } = options
   /** The Markets whose Book and Trades stream (ADR 0018). */
   let streamed: MarketId[] = [...(options.markets ?? ['BTC-USD', 'ETH-USD'])]
-  /** Each streamed Market's increments go first, so market state can read its prices. */
-  const announce = (markets: readonly MarketId[]) => {
-    for (const market of markets)
-      onEvent({ kind: 'increments', receivedAt: now(), market, increments: increments[market] })
+  // Every Market's increments go first, so market state can read its prices and its ticker's.
+  for (const market of MARKETS) {
+    onEvent({ kind: 'increments', receivedAt: now(), market, increments: increments[market] })
   }
-  announce(streamed)
+  const tell = () => onEvent({ kind: 'streams', receivedAt: now(), markets: streamed })
+  tell()
 
   let state: ConnectionState | null = null
   const name = (next: ConnectionState) => {
@@ -146,6 +146,9 @@ export function startFeed(options: FeedOptions, onEvent: (event: MarketEvent) =>
         connection.send(
           JSON.stringify({ type: 'subscribe', product_ids: streamed, channel: 'heartbeats' }),
         )
+        connection.send(
+          JSON.stringify({ type: 'subscribe', product_ids: MARKETS, channel: 'ticker' }),
+        )
         send(connection, 'subscribe', streamed)
         subscribed = true
         name(waiting.size > 0 ? 'stale' : 'live')
@@ -191,13 +194,14 @@ export function startFeed(options: FeedOptions, onEvent: (event: MarketEvent) =>
       const next = MARKETS.filter((market) => markets.includes(market))
       const joined = next.filter((market) => !streamed.includes(market))
       const left = streamed.filter((market) => !next.includes(market))
+      if (joined.length === 0 && left.length === 0) return
       streamed = next
+      tell()
       for (const market of left) {
         waiting.delete(market)
         joining.delete(market)
       }
       if (joined.length > 0) {
-        announce(joined)
         for (const market of joined) (waiting.size > 0 ? waiting : joining).add(market)
         onEvent({ kind: 'stale', receivedAt: now(), reason: 'joined', markets: joined })
       }

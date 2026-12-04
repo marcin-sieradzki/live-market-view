@@ -39,6 +39,7 @@ import {
 } from './status-bar.ts'
 import { describeMarket, paintTopBar, topBarFading } from './top-bar.ts'
 import { applyTrades, clearTrades, paintTrades, resetTrades } from './trades-table.ts'
+import { applyTickers, paintTickers } from './tickers.ts'
 import { useUi } from './ui-store.ts'
 
 interface Painted {
@@ -170,6 +171,7 @@ export function startFrameLoop(
       chart.clear()
     }
     if (update.clock) showClock(update.clock, update.reset === true)
+    applyTickers(update)
     const said: string[] = []
     if (update.gaps && !update.reset) {
       said.push('Gap in the feed: the order book is stale until it is rebuilt.')
@@ -447,6 +449,7 @@ export function startFrameLoop(
       dirty = false
       domChanged = false
     }
+    paintTickers()
     // The Paper account is valued against live whatever the view shows (ADR 0017).
     trading.view?.paint()
     // The trading UI loads after the first live Frame has painted (ADR 0017).

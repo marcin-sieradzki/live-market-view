@@ -17,7 +17,7 @@ export type {
 } from '../market/market-state.ts'
 export { changeTabs, firstVisit, MAX_TABS, streamedMarkets } from '../market/open-markets.ts'
 export type { OpenMarkets, TabAction } from '../market/open-markets.ts'
-export { BOOK_ROWS, DEPTH_LEVELS, PANELS, TRADE_ROWS } from './frame-update.ts'
+export { BOOK_ROWS, DEPTH_LEVELS, PANELS, TICKER_EVERY_MS, TRADE_ROWS } from './frame-update.ts'
 export type {
   AccountUpdate,
   AccountView,
@@ -29,6 +29,7 @@ export type {
   News,
   Panel,
   SessionClock,
+  TickerView,
   Wanted,
 } from './frame-update.ts'
 export { REPLAY_SPEEDS } from './session.ts'

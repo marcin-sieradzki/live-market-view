@@ -15,6 +15,7 @@ import {
   type MarketId,
   type MarketState,
   type SessionStats,
+  type Ticker,
   type Trade,
   depthOf,
   type Depth,
@@ -125,8 +126,18 @@ export interface SessionClock {
   playhead: number
 }
 
+/** A Market's ticker figures as the view gets them, with the increments to read its prices. */
+export type TickerView = Ticker & { increments: Increments | null }
+
+/** Ticker figures reach the view at most this often, like other values ui-sdk shows (ADR 0015). */
+export const TICKER_EVERY_MS = 250
+
 /** What changed since the last Frame update; the worker sends this and nothing else (ADR 0010). */
 export interface FrameUpdate {
+  /** Live ticker figures of the Markets whose figures changed, at most 4 times a second. */
+  tickers?: Partial<Record<MarketId, TickerView>>
+  /** The Markets whose Book and Trades stream live, when they changed (ADR 0018). */
+  streamed?: MarketId[]
   connection?: ConnectionState
   /** Gaps in the Feed since the last Frame update, when there were any. */
   gaps?: number
@@ -284,7 +295,31 @@ export function createFrameUpdater() {
     return { last, candles, fresh: before !== undefined }
   }
 
+  let tickersAt = -Infinity
+  const tickersSent: Partial<Record<MarketId, Ticker>> = {}
+  let streamedSent: MarketId[] | null = null
+
   return {
+    /**
+     * What of the live state shows whatever the view shows, Replay included: the ticker figures
+     * that changed, at most every `TICKER_EVERY_MS`, and the streamed Markets when they changed.
+     */
+    live(live: MarketState, now: number): Pick<FrameUpdate, 'tickers' | 'streamed'> {
+      const out: Pick<FrameUpdate, 'tickers' | 'streamed'> = {}
+      if (live.streamed !== streamedSent) {
+        streamedSent = live.streamed
+        out.streamed = live.streamed
+      }
+      if (now - tickersAt < TICKER_EVERY_MS) return out
+      for (const [market, ticker] of Object.entries(live.tickers) as [MarketId, Ticker][]) {
+        if (tickersSent[market] === ticker) continue
+        tickersSent[market] = ticker
+        ;(out.tickers ??= {})[market] = { ...ticker, increments: live.increments[market] ?? null }
+      }
+      if (out.tickers) tickersAt = now
+      return out
+    },
+
     /** The change since the previous call, or null when there is none. */
     take(
       state: MarketState,

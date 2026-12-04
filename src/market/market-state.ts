@@ -7,6 +7,7 @@ import {
   type Increments,
   type MarketEvent,
   type MarketId,
+  type Ticker,
 } from '../feed/events.ts'
 import {
   addBackfill,
@@ -24,7 +25,7 @@ import {
   type TradeRing,
 } from './trade-ring.ts'
 
-export type { Candle, ConnectionState, Increments, MarketEvent, MarketId }
+export type { Candle, ConnectionState, Increments, MarketEvent, MarketId, Ticker }
 export { baseOf, MARKET_NAMES, MARKETS }
 export type { Trade } from './trade-ring.ts'
 export type { CandleSeries } from './candle-series.ts'
@@ -73,6 +74,12 @@ export interface MarketState {
   gaps: number
   /** Only the Markets that have had events: a Market joins when it streams and can be removed. */
   markets: Partial<Record<MarketId, MarketData>>
+  /** Every Market's increments, streamed or not; a Market that joins takes its own from here. */
+  increments: Partial<Record<MarketId, Increments>>
+  /** Every Market's `ticker` figures, streamed or not (ADR 0018). */
+  tickers: Partial<Record<MarketId, Ticker>>
+  /** The Markets whose Book and Trades stream: the Open and the Held Markets (ADR 0018). */
+  streamed: MarketId[]
 }
 
 function createMarket(): MarketData {
@@ -99,12 +106,20 @@ export function createMarketState(): MarketState {
     connection: 'offline',
     gaps: 0,
     markets: {},
+    increments: {},
+    tickers: {},
+    streamed: [],
   }
 }
 
 /** A Market's data, made empty the first time the Market has an event. */
 export function marketOf(state: MarketState, market: MarketId): MarketData {
-  return (state.markets[market] ??= createMarket())
+  let data = state.markets[market]
+  if (!data) {
+    data = state.markets[market] = createMarket()
+    data.increments = state.increments[market] ?? null
+  }
+  return data
 }
 
 const NONE = createMarket()
@@ -168,7 +183,8 @@ export function applyEvent(state: MarketState, event: MarketEvent): void {
       break
     }
     case 'increments':
-      marketOf(state, event.market).increments = event.increments
+      state.increments[event.market] = event.increments
+      if (state.markets[event.market]) state.markets[event.market]!.increments = event.increments
       break
     case 'connection':
       state.connection = event.state
@@ -177,6 +193,14 @@ export function applyEvent(state: MarketState, event: MarketEvent): void {
       for (const market of event.markets ?? marketsIn(state))
         marketOf(state, market).book.stale = true
       if (event.reason === 'gap') state.gaps += 1
+      break
+    case 'ticker': {
+      const { price, change, volume, bid, ask } = event
+      state.tickers[event.market] = { price, change, volume, bid, ask }
+      break
+    }
+    case 'streams':
+      state.streamed = event.markets
       break
     case 'heartbeat':
       break

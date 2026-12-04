@@ -112,3 +112,44 @@ describe('market state, as Markets come and go (spec #33)', () => {
     expect(marketsIn(state)).toEqual(['ETH-USD'])
   })
 })
+
+describe('market state, for the Markets on offer (ADR 0018)', () => {
+  it('keeps the ticker figures of every Market, streamed or not, without holding the Market', () => {
+    const state = createMarketState()
+    applyEvent(state, {
+      kind: 'ticker',
+      seq: 0,
+      receivedAt: 5,
+      market: 'SOL-USD',
+      price: 12137,
+      change: 341,
+      volume: 9,
+      bid: 12136,
+      ask: 12138,
+    })
+    expect(state.tickers['SOL-USD']).toEqual({
+      price: 12137,
+      change: 341,
+      volume: 9,
+      bid: 12136,
+      ask: 12138,
+    })
+    expect(marketsIn(state)).toEqual([])
+  })
+
+  it('keeps each Market’s increments for when it streams, without holding the Market', () => {
+    const state = createMarketState()
+    const increments = { price: '0.0001', size: '0.1' }
+    applyEvent(state, { kind: 'increments', receivedAt: 0, market: 'SUI-USD', increments })
+    expect(marketsIn(state)).toEqual([])
+    applyEvent(state, { kind: 'stale', receivedAt: 0, reason: 'joined', markets: ['SUI-USD'] })
+    expect(state.markets['SUI-USD']?.increments).toEqual(increments)
+  })
+
+  it('knows which Markets stream their Book and Trades', () => {
+    const state = createMarketState()
+    expect(state.streamed).toEqual([])
+    applyEvent(state, { kind: 'streams', receivedAt: 0, markets: ['BTC-USD', 'SOL-USD'] })
+    expect(state.streamed).toEqual(['BTC-USD', 'SOL-USD'])
+  })
+})

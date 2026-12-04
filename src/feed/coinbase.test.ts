@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import samples from '../../fixtures/coinbase-samples.ndjson?raw'
+// Written from the documented `ticker` message shape (Coinbase Advanced Trade WebSocket); still
+// to be checked against a capture from a real browser session, as the other samples were.
+import tickerSamples from '../../fixtures/coinbase-ticker.ndjson?raw'
 import { parseMessage } from './coinbase.ts'
 import { FALLBACK_INCREMENTS } from './increments.ts'
 
@@ -161,6 +164,54 @@ describe('the Coinbase feed adapter', () => {
         bids: [159670, 150000000],
         asks: [159673, 0],
       },
+    ])
+  })
+})
+
+describe('the Coinbase feed adapter, on the ticker channel (ADR 0018)', () => {
+  const [snapshotLine, updateLine] = tickerSamples.trim().split('\n') as [string, string]
+
+  it('turns a ticker snapshot into one ticker event per Market, in integer ticks', () => {
+    expect(parseLine(snapshotLine)).toEqual([
+      {
+        kind: 'ticker',
+        seq: 0,
+        receivedAt: 1796375520120,
+        market: 'BTC-USD',
+        price: 5696243,
+        change: -125,
+        volume: 6654130128746,
+        bid: 5696242,
+        ask: 5696243,
+      },
+      {
+        kind: 'ticker',
+        seq: 0,
+        receivedAt: 1796375520120,
+        market: 'SOL-USD',
+        price: 12137,
+        change: 341,
+        volume: 201045511523941,
+        bid: 12136,
+        ask: 12138,
+      },
+      {
+        kind: 'ticker',
+        seq: 0,
+        receivedAt: 1796375520120,
+        market: 'XRP-USD',
+        price: 20411,
+        change: 87,
+        volume: 118129901517301,
+        bid: 20410,
+        ask: 20412,
+      },
+    ])
+  })
+
+  it('reads an update the same way, with its sequence number', () => {
+    expect(parseLine(updateLine)).toMatchObject([
+      { kind: 'ticker', seq: 1, market: 'SOL-USD', price: 12141, change: 344 },
     ])
   })
 })
