@@ -40,6 +40,13 @@ interface UiState extends OpenMarkets {
   trading: boolean
   /** Stress mode's load and switches (ADR 0008); null outside Stress mode (`?stress=1`). */
   stress: StressSettings | null
+  /** In Replay, the Markets the Recording holds at the Playhead; null while live (ADR 0018). */
+  replayMarkets: MarketId[] | null
+  /** A loaded file's Markets, shown as the tabs instead of the person's own until Back to live. */
+  fileMarkets: MarketId[] | null
+  /** The Market the person had on screen before a file was loaded, to show again after it. */
+  ownMarket: MarketId | null
+  setReplayMarkets(markets: MarketId[] | null, recorded: MarketId[] | null): void
   /** The Market picker is open. */
   picking: boolean
   setPicking(picking: boolean): void
@@ -74,10 +81,37 @@ export const useUi = create<UiState>()((set, get) => ({
   following: true,
   trading: false,
   stress: null,
-  openMarket: (market) =>
-    set({ ...changeTabs(get(), heldMarkets(), { do: 'open', market, at: Date.now() }), market }),
+  replayMarkets: null,
+  fileMarkets: null,
+  ownMarket: null,
+  setReplayMarkets: (markets, recorded) => {
+    const s = get()
+    const patch: Partial<UiState> = {}
+    if (String(markets) !== String(s.replayMarkets)) patch.replayMarkets = markets
+    if (String(recorded) !== String(s.fileMarkets)) {
+      patch.fileMarkets = recorded
+      if (recorded && !s.fileMarkets) {
+        patch.ownMarket = s.market
+        if (!recorded.includes(s.market) && recorded[0]) patch.market = recorded[0]
+      } else if (!recorded) {
+        patch.market = s.ownMarket && s.tabs.includes(s.ownMarket) ? s.ownMarket : s.tabs[0]!
+        patch.ownMarket = null
+      }
+    }
+    if (Object.keys(patch).length > 0) set(patch)
+  },
+  openMarket: (market) => {
+    // A loaded file's tabs are its own: showing one leaves the person's tabs as they were.
+    const file = get().fileMarkets
+    if (file) {
+      if (file.includes(market)) set({ market })
+      return
+    }
+    set({ ...changeTabs(get(), heldMarkets(), { do: 'open', market, at: Date.now() }), market })
+  },
   closeMarket: (market) => {
-    const { tabs, market: shown } = get()
+    const { tabs, market: shown, fileMarkets } = get()
+    if (fileMarkets) return
     const next = changeTabs(get(), heldMarkets(), { do: 'close', market })
     if (next.tabs === tabs) return
     const index = tabs.indexOf(market)

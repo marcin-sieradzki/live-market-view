@@ -16,8 +16,13 @@ const isMarket = (value: string | null): value is MarketId => MARKETS.includes(v
  * tab's price and 24h change (ADR 0002).
  */
 export function MarketTabs() {
-  const tabs = useUi((s) => s.tabs)
+  const own = useUi((s) => s.tabs)
+  const file = useUi((s) => s.fileMarkets)
+  const recorded = useUi((s) => s.replayMarkets)
   const market = useUi((s) => s.market)
+  // A loaded file shows its own Markets, and closes none of the person's (ADR 0018).
+  const tabs = file ?? own
+  const closable = !file && tabs.length > 1
   const picking = useUi((s) => s.picking)
   const { openMarket, closeMarket, setPicking } = useUi.getState()
   return (
@@ -39,13 +44,18 @@ export function MarketTabs() {
               value={id}
               ref={attachTicker}
               data-ticker={id}
-              aria-keyshortcuts={tabs.length > 1 ? 'Delete' : undefined}
+              disabled={recorded ? !recorded.includes(id) : false}
+              aria-keyshortcuts={closable ? 'Delete' : undefined}
               onKeyDown={(event) => {
-                if (event.key === 'Delete' || event.key === 'Backspace') closeMarket(id)
+                if (closable && (event.key === 'Delete' || event.key === 'Backspace'))
+                  closeMarket(id)
               }}
-              className="side-tab group/tab flex h-9 shrink-0 items-center gap-2 border-0 bg-transparent ps-3 pe-2 text-[13px] text-mut hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 data-[selected]:text-fg"
+              className="side-tab group/tab flex h-9 shrink-0 items-center gap-2 border-0 bg-transparent ps-3 pe-2 text-[13px] text-mut hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 data-[disabled]:opacity-50 data-[selected]:text-fg"
             >
               <span className="font-number font-semibold">{baseOf(id)}</span>
+              {recorded && !recorded.includes(id) && (
+                <span className="sr-only">, not in the Recording here</span>
+              )}
               <span data-ticker-part="price" className="font-number text-[12px] tabular-nums" />
               <span
                 data-ticker-part="change"
@@ -60,7 +70,7 @@ export function MarketTabs() {
                 aria-label="Held"
                 className="size-2 shrink-0 rounded-full bg-mut data-[sign=down]:bg-down data-[sign=up]:bg-up"
               />
-              {tabs.length > 1 && (
+              {closable && (
                 // Not a button of its own: a tablist holds only tabs. Delete closes it by keyboard.
                 <span
                   aria-hidden="true"

@@ -155,6 +155,7 @@ export function startFrameLoop(
       before.playing !== next.playing ||
       before.speed !== next.speed
     replayClock.publish(next, performance.now(), changed)
+    useUi.getState().setReplayMarkets(next.markets ?? null, next.recorded ?? null)
     // The Session goes back to live by itself when the Playhead reaches now.
     if (before?.source !== next.source && useUi.getState().replaying !== replaying) {
       useUi.getState().setReplay({ replaying })

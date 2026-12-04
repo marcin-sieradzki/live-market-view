@@ -41,6 +41,8 @@ export interface Snapshot {
   gaps: number
   /** The Markets market state held at that moment, and only those. */
   markets: Partial<Record<MarketId, MarketSnapshot>>
+  /** The Markets streaming at that moment (ADR 0018); absent from a version 1 Recording file. */
+  streamed?: MarketId[]
 }
 
 function saveSide(side: BookSide, levels: number): SideSnapshot {
@@ -77,7 +79,7 @@ export function takeSnapshot(state: MarketState, levels = SNAPSHOT_LEVELS): Snap
       newest,
     }
   }
-  return { connection: state.connection, gaps: state.gaps, markets }
+  return { connection: state.connection, gaps: state.gaps, markets, streamed: [...state.streamed] }
 }
 
 /** The Markets a Snapshot holds. */
@@ -91,6 +93,7 @@ const savedIn = (snapshot: Snapshot) =>
 export function restoreBooks(state: MarketState, snapshot: Snapshot): void {
   state.connection = snapshot.connection
   state.gaps = snapshot.gaps
+  state.streamed = [...(snapshot.streamed ?? [])]
   for (const [market, saved] of savedIn(snapshot)) {
     const { book } = marketOf(state, market)
     restoreSide(book.bids, saved.bids)

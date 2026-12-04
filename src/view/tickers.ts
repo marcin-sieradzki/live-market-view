@@ -17,6 +17,20 @@ const shown = new WeakMap<Element, string>()
 const holders = new Set<HTMLElement>()
 let streamedLabel: HTMLElement | null = null
 let heldFor: typeof trading.account = null
+let paintMore: ((holder: HTMLElement, ticker: TickerView | undefined) => void) | null = null
+
+/** Figures only the Market picker's rows show, painted with the rest; it loads them (ADR 0018). */
+export function alsoPaint(paint: (holder: HTMLElement, ticker: TickerView | undefined) => void) {
+  paintMore = paint
+  changed = true
+}
+
+/** Writes `text` into `element` unless it already shows it. */
+export function write(element: Element | null, text: string): void {
+  if (!element || shown.get(element) === text) return
+  element.textContent = text
+  shown.set(element, text)
+}
 
 /** A ticker's price, as the exchange states it, or a dash before the first figures. */
 export function tickerPrice(ticker: TickerView | undefined): string {
@@ -39,20 +53,6 @@ export function tickerChange(ticker: TickerView | undefined): { text: string; di
     : { text: `▼ -${text}`, direction: 'down' }
 }
 
-/** 24h volume in USD, to rank Markets by: base volume times price, both in their units. */
-export function volumeUsd(ticker: TickerView | undefined): number {
-  if (!ticker?.increments) return 0
-  return (
-    Number(ticker.increments.size) * ticker.volume * Number(ticker.increments.price) * ticker.price
-  )
-}
-
-function write(element: Element | null, text: string): void {
-  if (!element || shown.get(element) === text) return
-  element.textContent = text
-  shown.set(element, text)
-}
-
 /**
  * Called by each Market tab and picker row as React renders it, marked `data-ticker` with its
  * Market: its `data-ticker-part` price, change and volume are written from now on.
@@ -62,13 +62,6 @@ export function attachTicker(element: HTMLElement | null): (() => void) | undefi
   holders.add(element)
   changed = true
   return () => holders.delete(element)
-}
-
-const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
-
-/** 24h volume in USD, short: "$244.1M". */
-export function volumeText(ticker: TickerView | undefined): string {
-  return ticker?.increments ? '$' + compact.format(volumeUsd(ticker)) : '—'
 }
 
 /** The status bar's count of Markets streaming their Book and Trades. */
@@ -99,13 +92,13 @@ export function paintTickers(): void {
     const ticker = tickers[holder.dataset.ticker as MarketId]
     const part = (name: string) => holder.querySelector<HTMLElement>(`[data-ticker-part="${name}"]`)
     write(part('price'), tickerPrice(ticker))
-    write(part('volume'), volumeText(ticker))
     write(part('mid'), tickerMid(ticker))
     const { text, direction } = tickerChange(ticker)
     const change = part('change')
     write(change, text)
     if (change && change.dataset.direction !== direction) change.dataset.direction = direction
     paintHeld(holder.dataset.ticker as MarketId, part('held'), part('holding'))
+    paintMore?.(holder, ticker)
   }
 }
 
