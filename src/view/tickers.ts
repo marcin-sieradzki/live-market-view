@@ -1,5 +1,7 @@
 import { MARKETS, type FrameUpdate, type MarketId, type TickerView } from '../session/protocol.ts'
 import { formatUnits } from './format.ts'
+import { formatMoney } from './money.ts'
+import { trading } from './trading-bridge.ts'
 
 /**
  * Every Market's ticker figures as the worker last sent them, at most 4 times a second (ADR 0018):
@@ -14,10 +16,17 @@ let changed = true
 const shown = new WeakMap<Element, string>()
 const holders = new Set<HTMLElement>()
 let streamedLabel: HTMLElement | null = null
+let heldFor: typeof trading.account = null
 
 /** A ticker's price, as the exchange states it, or a dash before the first figures. */
 export function tickerPrice(ticker: TickerView | undefined): string {
   return ticker?.increments ? formatUnits(ticker.price, ticker.increments.price) : '—'
+}
+
+/** A ticker's Mid price, halfway between its best bid and ask, or a dash before the first figures. */
+export function tickerMid(ticker: TickerView | undefined): string {
+  if (!ticker?.increments || !ticker.bid || !ticker.ask) return '—'
+  return formatUnits(Math.round((ticker.bid + ticker.ask) / 2), ticker.increments.price)
 }
 
 /** The 24h change with an arrow, so it does not rest on colour, and its direction. */
@@ -80,6 +89,10 @@ export function applyTickers(update: FrameUpdate): void {
 
 /** Writes each tab's and picker row's figures, only where the text changed (ADR 0002). */
 export function paintTickers(): void {
+  if (trading.account !== heldFor) {
+    heldFor = trading.account
+    changed = true
+  }
   if (!changed) return
   changed = false
   for (const holder of holders) {
@@ -87,9 +100,28 @@ export function paintTickers(): void {
     const part = (name: string) => holder.querySelector<HTMLElement>(`[data-ticker-part="${name}"]`)
     write(part('price'), tickerPrice(ticker))
     write(part('volume'), volumeText(ticker))
+    write(part('mid'), tickerMid(ticker))
     const { text, direction } = tickerChange(ticker)
     const change = part('change')
     write(change, text)
     if (change && change.dataset.direction !== direction) change.dataset.direction = direction
+    paintHeld(holder.dataset.ticker as MarketId, part('held'), part('holding'))
   }
+}
+
+/** A Held Market's dot, in its P&L colour, and the picker's "Held" status (ADR 0018). */
+function paintHeld(market: MarketId, dot: HTMLElement | null, status: HTMLElement | null): void {
+  const position = heldFor?.positions.find((p) => p.market === market)
+  const orders = heldFor?.orders.filter((o) => o.market === market).length ?? 0
+  const held = position !== undefined || orders > 0
+  const pnl = position?.unrealised ?? 0
+  const sign = Math.round(pnl / 10_000) === 0 ? 'flat' : pnl > 0 ? 'up' : 'down'
+  if (dot) {
+    if (dot.hidden === held) dot.hidden = !held
+    if (dot.dataset.sign !== sign) dot.dataset.sign = sign
+  }
+  let text = ''
+  if (position) text = ` · Held · P&L ${formatMoney(pnl, true)}`
+  else if (held) text = ` · Held · ${orders} ${orders === 1 ? 'Order' : 'Orders'}`
+  write(status, text)
 }

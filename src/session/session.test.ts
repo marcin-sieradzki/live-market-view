@@ -251,6 +251,29 @@ describe('the Paper account in the Session', () => {
     expect(session.takeFrameUpdate()?.account?.positions).toEqual([])
   })
 
+  it('names as Held the Markets with a Position or a resting Order (ADR 0018)', async () => {
+    const session = createSession({ now: () => T0 })
+    session.attachPaper(await createPaperDesk({ storage: null }))
+    session.receive(increments)
+    session.receive(book(1, 9999, 10000))
+    session.takeFrameUpdate()
+    expect(session.held()).toEqual([])
+    session.trade({ do: 'order', market: 'BTC-USD', side: 'buy', size: { usd: 100_000_000 } })
+    session.trade({
+      do: 'limit',
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: 100_000_000 },
+      price: 9000,
+    })
+    session.takeFrameUpdate()
+    expect(session.held()).toEqual(['BTC-USD'])
+    session.trade({ do: 'close', market: 'BTC-USD' })
+    session.takeFrameUpdate()
+    // The resting Order still holds it.
+    expect(session.held()).toEqual(['BTC-USD'])
+  })
+
   it('applies the Trades that arrive while the Paper account loads, in order, once it attaches', () => {
     const session = createSession({ now: () => T0 })
     session.receive(increments)
