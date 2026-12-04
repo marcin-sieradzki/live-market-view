@@ -25,6 +25,7 @@ describe('what a toast and the live region say about the Paper account (ADR 0017
       body: 'Long 0.03090 BTC closed at 97,478.00, P&L +$12.00, fee $1.50',
       tone: 'up',
       said: 'Take-profit hit: BTC-USD long closed, P&L +$12.00.',
+      market: 'BTC-USD',
     })
     expect(told.said).not.toContain('97,478')
   })
@@ -72,7 +73,8 @@ describe('what a toast and the live region say about the Paper account (ADR 0017
       title: 'Limit Order filled',
       body: 'Bought 0.01000 BTC at 96,890.00, fee $0.19',
       tone: 'up',
-      said: 'Limit Order filled: bought 0.01000 BTC.',
+      said: 'Limit Order filled on BTC-USD: bought 0.01000 BTC.',
+      market: 'BTC-USD',
     })
   })
 
