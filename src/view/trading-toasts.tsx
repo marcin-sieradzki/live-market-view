@@ -1,6 +1,7 @@
 import { Button } from '@ui-sdk/react/button'
 import { useSyncExternalStore } from 'react'
 import type { Told } from './trading-news.ts'
+import { useUi } from './ui-store.ts'
 
 /** How long a toast stays; what it said is also announced and kept in the account's panels. */
 const TOAST_MS = 8000
@@ -60,6 +61,7 @@ const DOT = { up: 'bg-up', down: 'bg-down', warn: 'bg-warn' } as const
 /** The toasts, above the status bar at the right; not a live region (ADR 0014). */
 export function Toasts() {
   const shown = useSyncExternalStore(subscribe, () => toasts)
+  const onScreen = useUi((s) => s.market)
   if (shown.length === 0) return null
   return (
     <ol
@@ -79,6 +81,19 @@ export function Toasts() {
             <span className="font-semibold">{toast.title}</span>
             <span className="font-number text-[12px] text-mut">{toast.body}</span>
           </div>
+          {toast.market && toast.market !== onScreen && (
+            <Button
+              type="button"
+              aria-label={`Show ${toast.market}`}
+              onClick={() => {
+                useUi.getState().openMarket(toast.market!)
+                dismissToast(toast.id)
+              }}
+              className="h-6 shrink-0 rounded-[7px] border-0 bg-transparent px-1.5 text-[12px] font-medium text-fg hover:bg-panel"
+            >
+              Show
+            </Button>
+          )}
           <Button
             type="button"
             aria-label={`Dismiss: ${toast.title}`}

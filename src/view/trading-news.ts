@@ -19,9 +19,11 @@ export interface Told {
   tone: 'up' | 'down' | 'warn'
   /**
    * The polite announcement (an addition to ADR 0014): what happened and the money it made or
-   * lost, never a price.
+   * lost, never a price. It names the Market, which may not be the one on screen (ADR 0018).
    */
   said: string
+  /** The Market it happened in, for the toast's Show action (ADR 0018). */
+  market?: MarketId
 }
 
 const TITLE = {
@@ -56,7 +58,8 @@ export function describeNews(event: AccountEvent, steps: Increments | null): Tol
       title: 'Limit Order filled',
       body: `${did}${at}${pnl}, fee ${formatMoney(event.fee)}`,
       tone: event.side === 'buy' ? 'up' : 'down',
-      said: `Limit Order filled: ${lower(did)}${pnl}.`,
+      said: `Limit Order filled on ${event.market}: ${lower(did)}${pnl}.`,
+      market: event.market,
     }
   }
   const title = TITLE[event.reason]
@@ -75,6 +78,7 @@ export function describeNews(event: AccountEvent, steps: Increments | null): Tol
     body: `${what}, P&L ${pnl}, fee ${formatMoney(event.fee)}`,
     tone: TONE[event.reason],
     said: `${title}: ${event.market} ${event.side} closed, ${outcome}.`,
+    market: event.market,
   }
 }
 

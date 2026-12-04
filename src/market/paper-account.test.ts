@@ -1152,4 +1152,22 @@ describe('the Paper account across Markets (seam 7, ADR 0018)', () => {
     expect(value.equity).toBeLessThan(usd(10_000))
     expect(value.equity).toBeGreaterThan(usd(10_000 - 1))
   })
+  it('closes a Stop-loss in a Market not on screen, and names that Market (seam 7)', () => {
+    const account = createPaperAccount()
+    const state = three()
+    placeMarketOrder(account, state, { market: 'SOL-USD', side: 'buy', size: { usd: usd(100) } })
+    setExits(account, state, { market: 'SOL-USD', takeProfit: null, stopLoss: 11_900 })
+    const done = applyMarketEvent(account, state, {
+      kind: 'trade',
+      seq: 9,
+      receivedAt: 5,
+      market: 'SOL-USD',
+      tradeId: 77,
+      price: 11_890,
+      size: 1,
+      side: 'sell',
+      time: 5,
+    })
+    expect(done).toMatchObject([{ reason: 'stop-loss', market: 'SOL-USD' }])
+  })
 })
