@@ -36,15 +36,15 @@ Samples, one per kind (receive time in ms, a tab, then the message; snapshots cu
 
 Ranked by 24h volume × last price from `GET /products/stats` on the Exchange API, USD Markets only, stablecoins left out (395 candidates). Increments from `GET /products/<id>`:
 
-| Market | Name | 24h volume (USD) | quote_increment | base_increment |
-|---|---|---|---|---|
-| BTC-USD | Bitcoin | 3,790M | 0.01 | 0.00000001 |
-| ETH-USD | Ether | 781M | 0.01 | 0.00000001 |
-| ZEC-USD | Zcash | 440M | 0.01 | 0.00000001 |
-| SOL-USD | Solana | 244M | 0.01 | 0.00000001 |
-| XRP-USD | XRP | 241M | 0.0001 | 0.000001 |
-| HYPE-USD | Hyperliquid | 131M | 0.01 | 0.001 |
-| NEAR-USD | Near Protocol | 75M | 0.0001 | 0.001 |
-| SUI-USD | Sui | 30M | 0.0001 | 0.1 |
-| LINK-USD | Chainlink | 23M | 0.001 | 0.01 |
-| ADA-USD | Cardano | 21M | 0.00001 | 0.00000001 |
+| Market   | Name          | 24h volume (USD) | quote_increment | base_increment |
+| -------- | ------------- | ---------------- | --------------- | -------------- |
+| BTC-USD  | Bitcoin       | 3,790M           | 0.01            | 0.00000001     |
+| ETH-USD  | Ether         | 781M             | 0.01            | 0.00000001     |
+| ZEC-USD  | Zcash         | 440M             | 0.01            | 0.00000001     |
+| SOL-USD  | Solana        | 244M             | 0.01            | 0.00000001     |
+| XRP-USD  | XRP           | 241M             | 0.0001          | 0.000001       |
+| HYPE-USD | Hyperliquid   | 131M             | 0.01            | 0.001          |
+| NEAR-USD | Near Protocol | 75M              | 0.0001          | 0.001          |
+| SUI-USD  | Sui           | 30M              | 0.0001          | 0.1            |
+| LINK-USD | Chainlink     | 23M              | 0.001           | 0.01           |
+| ADA-USD  | Cardano       | 21M              | 0.00001         | 0.00000001     |
