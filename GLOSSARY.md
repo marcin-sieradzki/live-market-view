@@ -1,6 +1,6 @@
 # Live market view
 
-A live view of one crypto market at a time: its order book, its trades and its candles, which can be recorded and replayed.
+A live view of one crypto market at a time, chosen from a short list of Markets: its order book, its trades and its candles, which can be recorded and replayed.
 
 ## Language
 
@@ -9,6 +9,18 @@ A live view of one crypto market at a time: its order book, its trades and its c
 **Market**:
 One trading pair on the exchange, such as BTC-USD.
 _Avoid_: symbol, product, pair (in code and docs)
+
+**Open Market**:
+A Market with a tab, whose Book and Trades stream in full and go into the Recording.
+_Avoid_: active market, subscribed market
+
+**Held Market**:
+A Market where the Paper account has a Position or a resting Order; it streams in full even with its tab closed.
+_Avoid_: watched market
+
+**Market picker**:
+The searchable list of every Market on offer, with its price and 24h change, from which a Market is opened.
+_Avoid_: watchlist, symbol search
 
 **Book**:
 The resting orders of a Market, as price Levels on the bid side and the ask side.
