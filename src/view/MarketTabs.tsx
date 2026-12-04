@@ -26,13 +26,13 @@ export function MarketTabs() {
   const picking = useUi((s) => s.picking)
   const { openMarket, closeMarket, setPicking } = useUi.getState()
   return (
-    <div className="flex max-w-full min-w-0 items-center gap-2">
+    <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:max-w-full">
       <Tabs
         value={market}
         onValueChange={(value) => {
           if (isMarket(value)) openMarket(value)
         }}
-        className="min-w-0"
+        className="min-w-0 flex-1 sm:flex-none"
       >
         <TabsList
           aria-label="Open Markets"

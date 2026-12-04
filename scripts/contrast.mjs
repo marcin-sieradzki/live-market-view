@@ -104,6 +104,10 @@ const checks = [
   ['graphic', 'tab underline, live-3 on panel', (t) => [t['live-3'], t.panel]],
   ['graphic', 'live dot (live-3) on panel', (t) => [t['live-3'], t.panel]],
   ['graphic', 'recording dot (down) on tray', (t) => [t.down, t.tray]],
+  ['graphic', 'Held dot (up) on raise (Market tab)', (t) => [t.up, t.raise]],
+  ['graphic', 'Held dot (down) on raise (Market tab)', (t) => [t.down, t.raise]],
+  ['graphic', 'Held dot (mut, P&L flat) on raise', (t) => [t.mut, t.raise]],
+  ['graphic', '1-hour line (mut) on panel (Market picker)', (t) => [t.mut, t.panel]],
   [
     'info',
     'grid on panel (decorative; also the slider rail, which the thumb marks)',
