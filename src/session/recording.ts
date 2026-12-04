@@ -389,8 +389,10 @@ export function recordedEvents(recording: Recording): MarketEvent[] {
   const first = recording.chunks[0]
   if (!span || !first) return []
   const out: MarketEvent[] = []
-  for (const market of MARKETS) {
-    const saved = first.snapshot.markets[market]
+  for (const [market, saved] of Object.entries(first.snapshot.markets) as [
+    MarketId,
+    NonNullable<Snapshot['markets'][MarketId]>,
+  ][]) {
     const pairs = (side: typeof saved.bids) => {
       const flat: number[] = []
       // Saved worst first; the Feed sends the nearest Level first.

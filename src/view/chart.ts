@@ -337,8 +337,8 @@ interface BaseDrawn {
  */
 export function createChart() {
   const mirrors = {} as Record<MarketId, Record<Interval, CandleMirror>>
-  const clear = () => {
-    for (const market of MARKETS) {
+  const clear = (only?: MarketId) => {
+    for (const market of only ? [only] : MARKETS) {
       mirrors[market] = {} as Record<Interval, CandleMirror>
       for (const interval of INTERVALS) mirrors[market][interval] = createCandleMirror()
     }
@@ -361,10 +361,14 @@ export function createChart() {
     /** Candles drawn on the last base redraw, for the status bar. */
     visible: () => visible,
 
-    /** Drops every Candle at once, for a Frame update that starts a new state (Replay, Back to live). */
-    clear(): void {
-      resetPending.clear()
-      clear()
+    /**
+     * Drops every Candle at once, for a Frame update that starts a new state (Replay, Back to
+     * live), or one Market's, when it joins the state again.
+     */
+    clear(only?: MarketId): void {
+      if (only) resetPending.delete(only)
+      else resetPending.clear()
+      clear(only)
     },
 
     apply(market: MarketId, change: MarketChange): void {

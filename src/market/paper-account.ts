@@ -1,6 +1,6 @@
 import { MARKETS, type Increments, type MarketEvent, type MarketId } from '../feed/events.ts'
 import type { BookSide } from './book.ts'
-import type { MarketState } from './market-state.ts'
+import { readMarket, type MarketState } from './market-state.ts'
 
 /**
  * The Paper account (ADR 0017): pure, beside market state in the worker. It reads the Book to walk
@@ -458,7 +458,7 @@ function fill(
 ): Filled {
   const { market, side, size } = order
   const withExits = order.takeProfit != null || order.stopLoss != null
-  const data = state.markets[market]
+  const data = readMarket(state, market)
   if ('usd' in size && size.usd < MIN_ORDER) return refused('An Order must be at least $10.')
   const notReady = bookRefusal(state, market)
   if (notReady) return refused(notReady)
@@ -635,7 +635,7 @@ function equityAt(account: PaperAccount, state: MarketState): number | null {
   for (const market of MARKETS) {
     const position = account.positions[market]
     if (!position) continue
-    const data = state.markets[market]
+    const data = readMarket(state, market)
     const twice = twiceMid(state, market)
     if (!data.increments || data.book.stale || twice === null) return null
     equity += position.margin + unrealisedAt(position, twice, scaleOf(data.increments))
@@ -662,7 +662,7 @@ function hasPositions(account: PaperAccount): boolean {
 
 /** Why the Market's Book cannot take an Order now, or null when it can. */
 function bookRefusal(state: MarketState, market: MarketId): string | null {
-  const data = state.markets[market]
+  const data = readMarket(state, market)
   if (!data.increments || data.book.seq < 0) return 'The Book has not arrived yet.'
   if (data.book.stale) return 'The Book is Stale: Orders wait until it is rebuilt.'
   return null
@@ -766,7 +766,7 @@ function placeLimit(
   if ('usd' in size && size.usd < MIN_ORDER) return refuse('An Order must be at least $10.')
   const notReady = bookRefusal(state, market)
   if (notReady) return refuse(notReady)
-  const data = state.markets[market]
+  const data = readMarket(state, market)
   if (order.takeProfit != null || order.stopLoss != null) {
     const twice = twiceMid(state, market)
     const why = twice === null ? null : badExits(positionSideOf(side), order, twice)
@@ -870,7 +870,7 @@ export function cancelOrder(account: PaperAccount, state: MarketState, id: numbe
 
 /** Best bid plus best ask: twice the Mid price, in ticks; null while a side is empty. */
 function twiceMid(state: MarketState, market: MarketId): bigint | null {
-  const { book } = state.markets[market]
+  const { book } = readMarket(state, market)
   const bid = book.bids.prices.at(-1)
   const ask = book.asks.prices.at(-1)
   return bid === undefined || ask === undefined ? null : BigInt(bid + ask)
@@ -927,7 +927,7 @@ export function setExits(account: PaperAccount, state: MarketState, exits: Exits
   const twice = twiceMid(state, exits.market)
   if (twice === null && (exits.takeProfit !== null || exits.stopLoss !== null))
     return { set: false, reason: 'The Book has not arrived yet.' }
-  const { increments } = state.markets[exits.market]
+  const { increments } = readMarket(state, exits.market)
   const why =
     (twice === null ? null : badExits(held.side, exits, twice)) ??
     (increments
@@ -1019,7 +1019,7 @@ function closeOn(
 ): Closed[] {
   const { market } = event
   const position = account.positions[market]
-  const data = state.markets[market]
+  const data = readMarket(state, market)
   if (!position || !data.increments || data.book.stale) return []
   let reason: Closed['reason'] | null
   if (event.kind === 'trade') reason = exitReached(position, event.price)
@@ -1112,7 +1112,7 @@ function fillThrough(
   event: MarketEvent & { kind: 'trade' },
 ): LimitFill[] {
   if (account.orders.length === 0) return []
-  const data = state.markets[event.market]
+  const data = readMarket(state, event.market)
   if (data.book.stale || !data.increments) return []
   const fills: LimitFill[] = []
   for (const order of [...account.orders]) {
@@ -1132,7 +1132,7 @@ export function valueAccount(account: PaperAccount, state: MarketState): Account
   for (const market of MARKETS) {
     const position = account.positions[market]
     if (!position) continue
-    const data = state.markets[market]
+    const data = readMarket(state, market)
     const twice = twiceMid(state, market)
     const scale = data.increments ? scaleOf(data.increments) : null
     let pnl = 0
@@ -1258,7 +1258,7 @@ function estimateOrder(
 
 function liquidationAfter(account: PaperAccount, state: MarketState, market: MarketId) {
   const position = account.positions[market]
-  const { increments } = state.markets[market]
+  const { increments } = readMarket(state, market)
   return position && increments ? liquidationPrice(position, scaleOf(increments)) : null
 }
 
@@ -1330,7 +1330,7 @@ function largestOrder(
   state: MarketState,
   { market, side, leverage = 1, price }: Ticket,
 ): TicketEstimate['max'] {
-  const data = state.markets[market]
+  const data = readMarket(state, market)
   if (bookRefusal(state, market) || leverageRefusal({ leverage })) return null
   const book = side === 'buy' ? data.book.asks : data.book.bids
   if (book.prices.length === 0) return null
