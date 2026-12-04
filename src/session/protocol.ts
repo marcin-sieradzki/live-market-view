@@ -4,7 +4,7 @@ import type { PaperCommand, PaperResult, ReplayCommand } from './session.ts'
 import type { Ticket } from '../market/paper-account.ts'
 import type { StressSettings } from './stress.ts'
 
-export { baseOf, INTERVAL_MS, INTERVALS, MARKET_NAMES, MARKETS } from '../market/market-state.ts'
+export { baseOf, INTERVAL_MS, INTERVALS, MARKETS } from '../market/market-state.ts'
 export type {
   Candle,
   ConnectionState,

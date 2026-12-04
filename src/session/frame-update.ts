@@ -124,6 +124,10 @@ export interface SessionClock {
   end: number
   /** The moment shown: `end` while live. */
   playhead: number
+  /** In Replay, the Markets the Recording holds at the Playhead; the others' tabs are disabled. */
+  markets?: MarketId[]
+  /** The Markets a loaded file holds, shown as the tabs until Back to live (ADR 0018). */
+  recorded?: MarketId[]
 }
 
 /** A Market's ticker figures as the view gets them, with the increments to read its prices. */

@@ -16,20 +16,6 @@ export const MARKETS = [
 ] as const
 export type MarketId = (typeof MARKETS)[number]
 
-/** Each Market's name, which the Market picker shows and searches. */
-export const MARKET_NAMES: Record<MarketId, string> = {
-  'BTC-USD': 'Bitcoin',
-  'ETH-USD': 'Ether',
-  'ZEC-USD': 'Zcash',
-  'SOL-USD': 'Solana',
-  'XRP-USD': 'XRP',
-  'HYPE-USD': 'Hyperliquid',
-  'NEAR-USD': 'Near Protocol',
-  'SUI-USD': 'Sui',
-  'LINK-USD': 'Chainlink',
-  'ADA-USD': 'Cardano',
-}
-
 /** A Market's base asset, as sizes are shown: BTC for BTC-USD. */
 export const baseOf = (market: MarketId) => market.slice(0, -4)
 

@@ -1,6 +1,5 @@
 import {
   baseOf,
-  MARKET_NAMES,
   MARKETS,
   type Candle,
   type ConnectionState,
@@ -26,7 +25,7 @@ import {
 } from './trade-ring.ts'
 
 export type { Candle, ConnectionState, Increments, MarketEvent, MarketId, Ticker }
-export { baseOf, MARKET_NAMES, MARKETS }
+export { baseOf, MARKETS }
 export type { Trade } from './trade-ring.ts'
 export type { CandleSeries } from './candle-series.ts'
 export type { Book, Level } from './book.ts'

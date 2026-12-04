@@ -25,6 +25,7 @@ import {
 } from './frame-update.ts'
 import {
   createRecording,
+  marketsAt,
   playTo,
   record,
   recordingSpan,
@@ -166,14 +167,15 @@ export function createSession({ now = Date.now }: SessionOptions = {}) {
   const clock = (): SessionClock | null => {
     const span = recordingSpan(source().recording)
     if (!span) return null
+    if (!replay) return { source: 'live', playing: true, speed, ...span, playhead: span.end }
     return {
-      source: replay ? 'replay' : 'live',
-      file: replay ? file?.name : undefined,
-      playing: replay ? playing : true,
+      source: 'replay',
+      ...(file ? { file: file.name, recorded: file.markets } : {}),
+      playing,
       speed,
-      start: span.start,
-      end: span.end,
-      playhead: replay ? replay.playhead : span.end,
+      ...span,
+      playhead: replay.playhead,
+      markets: marketsAt(replay.state),
     }
   }
 
@@ -323,7 +325,9 @@ function sameClock(a: SessionClock, b: SessionClock | null): boolean {
     a.speed === b.speed &&
     a.start === b.start &&
     a.end === b.end &&
-    a.playhead === b.playhead
+    a.playhead === b.playhead &&
+    String(a.markets) === String(b.markets) &&
+    a.recorded === b.recorded
   )
 }
 

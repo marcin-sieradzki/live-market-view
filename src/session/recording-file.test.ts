@@ -5,7 +5,14 @@ import {
   type MarketEvent,
   type MarketState,
 } from '../market/market-state.ts'
-import { createRecording, playTo, record, recordingSpan, replayFrom } from './recording.ts'
+import {
+  createRecording,
+  marketsAt,
+  playTo,
+  record,
+  recordingSpan,
+  replayFrom,
+} from './recording.ts'
 import { decodeRecording, encodeRecording, RECORDING_FILE_VERSION } from './recording-file.ts'
 import { events, realShaped, recordLive, seen, T0, TWO } from './test-events.ts'
 
@@ -94,6 +101,42 @@ describe('a Recording file', () => {
     expect(new DataView(bytes.buffer, bytes.byteOffset).getUint16(4, true)).toBe(
       RECORDING_FILE_VERSION,
     )
+  })
+
+  it('lists its Markets, and replays a Market that joined part way as it was', async () => {
+    const source: MarketEvent[] = [
+      { kind: 'streams', receivedAt: T0, markets: ['BTC-USD', 'ETH-USD'] },
+      ...events(25),
+      { kind: 'streams', receivedAt: T0 + 25_001, markets: ['BTC-USD', 'ETH-USD', 'ADA-USD'] },
+      {
+        kind: 'book',
+        seq: 1,
+        receivedAt: T0 + 25_001,
+        market: 'ADA-USD',
+        snapshot: true,
+        bids: [9_000, 4],
+        asks: [9_002, 5],
+      },
+      { kind: 'heartbeat', seq: 2, receivedAt: T0 + 36_000, counter: 9 },
+    ]
+    const { live, recording } = recordLive(source)
+    const saved = await decodeRecording(await encodeRecording(recording, live))
+    expect(saved.markets).toEqual(['BTC-USD', 'ETH-USD', 'ADA-USD'])
+    expect(RECORDING_FILE_VERSION).toBe(2)
+    const at = (playhead: number) =>
+      marketsAt(replayFrom(saved.recording, saved.history, playhead).state)
+    expect(at(T0 + 10_000)).toEqual(['BTC-USD', 'ETH-USD'])
+    expect(at(T0 + 30_000)).toEqual(['BTC-USD', 'ETH-USD', 'ADA-USD'])
+  })
+
+  it('reads a version 1 file as BTC-USD and ETH-USD, the two Markets it could hold', async () => {
+    const { live, recording } = recordLive(events(15))
+    const bytes = (await encodeRecording(recording, live)).slice()
+    new DataView(bytes.buffer).setUint16(4, 1, true)
+    const saved = await decodeRecording(bytes)
+    expect(saved.markets).toEqual(['BTC-USD', 'ETH-USD'])
+    const { end } = recordingSpan(saved.recording)!
+    expect(seen(replayFrom(saved.recording, saved.history, end).state)).toEqual(seen(live))
   })
 
   it('refuses a file that is not a Recording, or one from a newer version', async () => {

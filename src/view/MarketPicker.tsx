@@ -1,10 +1,36 @@
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@ui-sdk/react/dialog'
-import { MARKET_NAMES, MARKETS, type MarketId } from '../session/protocol.ts'
-import { attachTicker, streamed, tickers, volumeUsd } from './tickers.ts'
+import { MARKETS, type MarketId, type TickerView } from '../session/protocol.ts'
+import { MARKET_NAMES } from './market-names.ts'
+import { alsoPaint, attachTicker, streamed, tickers, write } from './tickers.ts'
 import { useUi } from './ui-store.ts'
 
+/** 24h volume in USD, to rank Markets by: base volume times price, both in their units. */
+function volumeUsd(ticker: TickerView | undefined): number {
+  if (!ticker?.increments) return 0
+  return (
+    Number(ticker.increments.size) * ticker.volume * Number(ticker.increments.price) * ticker.price
+  )
+}
+
+const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
+
+/** 24h volume in USD, short: "$244.1M". */
+function volumeText(ticker: TickerView | undefined): string {
+  return ticker?.increments ? '$' + compact.format(volumeUsd(ticker)) : '—'
+}
+
+alsoPaint((holder, ticker) => {
+  write(holder.querySelector('[data-ticker-part="volume"]'), volumeText(ticker))
+})
+
 /** What a row says of its Market: on screen, an open tab, or only on the ticker (ADR 0018). */
-function status(market: MarketId, shown: MarketId, tabs: readonly MarketId[]): string {
+function status(
+  market: MarketId,
+  shown: MarketId,
+  tabs: readonly MarketId[],
+  absent: boolean,
+): string {
+  if (absent) return 'Not in the Recording here'
   if (market === shown) return 'On screen'
   if (tabs.includes(market)) return 'Open tab'
   return streamed.includes(market) ? 'Streaming' : 'Ticker only'
@@ -18,7 +44,13 @@ function status(market: MarketId, shown: MarketId, tabs: readonly MarketId[]): s
  */
 export default function MarketPicker() {
   const shown = useUi((s) => s.market)
-  const tabs = useUi((s) => s.tabs)
+  const file = useUi((s) => s.fileMarkets)
+  const own = useUi((s) => s.tabs)
+  const recorded = useUi((s) => s.replayMarkets)
+  const tabs = file ?? own
+  // In Replay a Market the Recording does not hold at the Playhead cannot be shown (ADR 0018).
+  const absent = (market: MarketId) =>
+    (recorded !== null && !recorded.includes(market)) || (file !== null && !file.includes(market))
   const { openMarket, setPicking } = useUi.getState()
   const rows = [...MARKETS].sort((a, b) => volumeUsd(tickers[b]) - volumeUsd(tickers[a]))
   return (
@@ -35,18 +67,19 @@ export default function MarketPicker() {
             <li key={market}>
               <button
                 type="button"
+                disabled={absent(market)}
                 ref={attachTicker}
                 data-ticker={market}
                 onClick={() => {
                   openMarket(market)
                   setPicking(false)
                 }}
-                className="font-number grid h-11 w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 rounded-[8px] border-0 bg-transparent px-2 text-left text-[13px] text-fg tabular-nums hover:bg-raise"
+                className="font-number grid h-11 w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 rounded-[8px] border-0 bg-transparent px-2 text-left text-[13px] text-fg tabular-nums hover:bg-raise disabled:opacity-50"
               >
                 <span className="flex min-w-0 flex-col">
                   <span className="font-semibold">{market}</span>
                   <span className="truncate text-[11.5px] text-mut">
-                    {MARKET_NAMES[market]} · {status(market, shown, tabs)}
+                    {MARKET_NAMES[market]} · {status(market, shown, tabs, absent(market))}
                     <span data-ticker-part="holding" />
                   </span>
                 </span>
