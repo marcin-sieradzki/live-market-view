@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { MarketEvent } from '../feed/events.ts'
-import { applyEvent, createMarketState } from './market-state.ts'
+import {
+  applyEvent,
+  candlesOf,
+  createMarketState,
+  latestTrades,
+  marketsIn,
+  removeMarket,
+} from './market-state.ts'
 
 let seq = 0
 function trade(market: 'BTC-USD' | 'ETH-USD', price: number, time: number): MarketEvent {
@@ -24,15 +31,15 @@ describe('market state', () => {
     applyEvent(state, trade('BTC-USD', 5696243, 1000))
     applyEvent(state, trade('ETH-USD', 159672, 1100))
     applyEvent(state, trade('BTC-USD', 5696250, 1200))
-    expect(state.markets['BTC-USD'].lastPrice).toBe(5696250)
-    expect(state.markets['ETH-USD'].lastPrice).toBe(159672)
+    expect(state.markets['BTC-USD']!.lastPrice).toBe(5696250)
+    expect(state.markets['ETH-USD']!.lastPrice).toBe(159672)
   })
 
   it('keeps the last price of the latest Trade by exchange time, when an older one arrives late', () => {
     const state = createMarketState()
     applyEvent(state, trade('BTC-USD', 5696250, 2000))
     applyEvent(state, trade('BTC-USD', 5690000, 1500))
-    expect(state.markets['BTC-USD'].lastPrice).toBe(5696250)
+    expect(state.markets['BTC-USD']!.lastPrice).toBe(5696250)
   })
 
   it('starts offline and follows the Connection state the Feed names', () => {
@@ -54,18 +61,54 @@ describe('market state', () => {
       asks: [101, 1],
     })
     applyEvent(state, snapshot('BTC-USD'))
-    expect(state.markets['BTC-USD'].book.stale).toBe(false)
+    applyEvent(state, snapshot('ETH-USD'))
+    expect(state.markets['BTC-USD']!.book.stale).toBe(false)
     applyEvent(state, { kind: 'stale', receivedAt: 0, reason: 'gap' })
     applyEvent(state, { kind: 'stale', receivedAt: 0, reason: 'silence' })
     expect(state.gaps).toBe(1)
-    expect(state.markets['BTC-USD'].book.stale).toBe(true)
-    expect(state.markets['ETH-USD'].book.stale).toBe(true)
+    expect(state.markets['BTC-USD']!.book.stale).toBe(true)
+    expect(state.markets['ETH-USD']!.book.stale).toBe(true)
     // The Stale Book keeps its Levels to show, dimmed, until it is rebuilt.
-    expect(state.markets['BTC-USD'].book.bids.prices).toEqual([100])
+    expect(state.markets['BTC-USD']!.book.bids.prices).toEqual([100])
     applyEvent(state, snapshot('BTC-USD', false))
-    expect(state.markets['BTC-USD'].book.stale).toBe(true)
+    expect(state.markets['BTC-USD']!.book.stale).toBe(true)
     applyEvent(state, snapshot('BTC-USD'))
-    expect(state.markets['BTC-USD'].book.stale).toBe(false)
-    expect(state.markets['ETH-USD'].book.stale).toBe(true)
+    expect(state.markets['BTC-USD']!.book.stale).toBe(false)
+    expect(state.markets['ETH-USD']!.book.stale).toBe(true)
+  })
+})
+
+describe('market state, as Markets come and go (spec #33)', () => {
+  it('holds only the Markets it has had events for', () => {
+    const state = createMarketState()
+    expect(marketsIn(state)).toEqual([])
+    applyEvent(state, trade('ETH-USD', 159672, 1000))
+    expect(marketsIn(state)).toEqual(['ETH-USD'])
+    expect(state.markets['BTC-USD']).toBeUndefined()
+    expect(candlesOf(state, 'BTC-USD', '1m')).toEqual([])
+    expect(latestTrades(state, 'BTC-USD', 5)).toEqual([])
+  })
+
+  it('drops a removed Market whole, so one that streams again starts empty', () => {
+    const state = createMarketState()
+    applyEvent(state, trade('BTC-USD', 5696243, 1000))
+    applyEvent(state, trade('ETH-USD', 159672, 1100))
+    removeMarket(state, 'BTC-USD')
+    expect(marketsIn(state)).toEqual(['ETH-USD'])
+    applyEvent(state, trade('BTC-USD', 5696300, 2000))
+    expect(state.markets['BTC-USD']?.stats).toEqual({
+      open: 5696300,
+      high: 5696300,
+      low: 5696300,
+      volume: 1000,
+    })
+  })
+
+  it('marks Stale the Books of the Markets it holds', () => {
+    const state = createMarketState()
+    applyEvent(state, trade('ETH-USD', 159672, 1000))
+    applyEvent(state, { kind: 'stale', receivedAt: 0, reason: 'gap' })
+    expect(state.markets['ETH-USD']?.book.stale).toBe(true)
+    expect(marketsIn(state)).toEqual(['ETH-USD'])
   })
 })

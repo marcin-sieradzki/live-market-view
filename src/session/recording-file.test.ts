@@ -38,7 +38,7 @@ describe('a Recording file', () => {
     }
     // Played from the start, the snapshot event's outlier asks come through whole.
     const replay = replayFrom(saved.recording, saved.history, start)
-    expect(replay.state.markets['BTC-USD'].book.asks.prices).toContain(3_791_701_958)
+    expect(replay.state.markets['BTC-USD']!.book.asks.prices).toContain(3_791_701_958)
   })
 
   it('encodes the same bytes again from a loaded file', async () => {
@@ -84,7 +84,7 @@ describe('a Recording file', () => {
     const saved = await decodeRecording(await encodeRecording(recording, live))
     const replay = replayFrom(saved.recording, saved.history, T0 + 25_500)
     expect(seen(replay.state)).toEqual(seen(live))
-    expect(replay.state.markets['BTC-USD'].increments).toEqual(live.markets['BTC-USD'].increments)
+    expect(replay.state.markets['BTC-USD']!.increments).toEqual(live.markets['BTC-USD']!.increments)
     expect(replay.state.connection).toBe('stale')
   })
 

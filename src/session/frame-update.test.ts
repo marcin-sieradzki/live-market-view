@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { applyEvent, createMarketState, type MarketEvent } from '../market/market-state.ts'
+import {
+  applyEvent,
+  createMarketState,
+  removeMarket,
+  type MarketEvent,
+} from '../market/market-state.ts'
 import { createFrameUpdater, type Wanted } from './frame-update.ts'
 import {
   closePosition,
@@ -306,6 +311,9 @@ describe('the Frame update, when the Books go Stale (ADR 0007)', () => {
   it('sends each Market\u2019s Stale flag when it changes, and the Gaps since the last Frame', () => {
     const state = createMarketState()
     const updater = createFrameUpdater()
+    applyEvent(state, book('BTC-USD', true, [10, 1], [11, 1]))
+    applyEvent(state, book('ETH-USD', true, [10, 1], [11, 1]))
+    updater.take(state)
     applyEvent(state, { kind: 'stale', receivedAt: 0, reason: 'gap' })
     expect(updater.take(state)).toEqual({
       gaps: 1,
@@ -440,5 +448,30 @@ describe('the Frame update, with the Paper account (ADR 0017)', () => {
     expect(closed?.history).toMatchObject([{ reason: 'manual', at: 7 }])
     expect(closed?.stats.trades).toBe(1)
     expect(updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))).toBeNull()
+  })
+})
+
+describe('the Frame update, as Markets come and go (spec #33)', () => {
+  it('sends only the Markets the state holds', () => {
+    const state = createMarketState()
+    const updater = createFrameUpdater()
+    applyEvent(state, trade('ETH-USD', 100, 1))
+    expect(Object.keys(updater.take(state)?.markets ?? {})).toEqual(['ETH-USD'])
+  })
+
+  it('sends a Market that was removed and joined again from scratch, marked fresh', () => {
+    const state = createMarketState()
+    const updater = createFrameUpdater()
+    applyEvent(state, book('BTC-USD', true, [10, 1], [11, 1]))
+    applyEvent(state, trade('BTC-USD', 100, 1))
+    expect(updater.take(state)?.markets['BTC-USD']?.fresh).toBeUndefined()
+    removeMarket(state, 'BTC-USD')
+    expect(updater.take(state)).toBeNull()
+    applyEvent(state, book('BTC-USD', true, [10, 1], [11, 1]))
+    const change = updater.take(state)?.markets['BTC-USD']
+    expect(change?.fresh).toBe(true)
+    // The same Book as before is sent again whole, since the view dropped it.
+    expect(change?.book?.bids).toEqual([{ row: 0, price: 10, size: 1 }])
+    expect(change?.lastPrice).toBeUndefined()
   })
 })

@@ -103,8 +103,8 @@ export function startFrameLoop(
   recordingUrl?: string,
 ) {
   const markets = {} as Record<MarketId, Painted>
-  const forget = () => {
-    for (const market of MARKETS) {
+  const forget = (only?: MarketId) => {
+    for (const market of only ? [only] : MARKETS) {
       markets[market] = {
         increments: null,
         lastPrice: null,
@@ -190,6 +190,14 @@ export function startFrameLoop(
     for (const market of MARKETS) {
       const change = update.markets[market]
       if (!change) continue
+      // The Market joined the worker's state again: what was kept of it is dropped.
+      if (change.fresh) {
+        forget(market)
+        clearBookRows(market)
+        clearTrades(market)
+        chart.clear(market)
+        applyDepth(market, { bids: [], asks: [] })
+      }
       const painted = markets[market]
       if (change.stale !== undefined) painted.stale = change.stale
       // The new worker may have rebuilt the Book before the first pull: rows mean a snapshot.

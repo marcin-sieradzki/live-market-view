@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MarketEvent, MarketId } from '../feed/events.ts'
-import { applyEvent, createMarketState } from './market-state.ts'
+import { applyEvent, createMarketState, marketOf } from './market-state.ts'
 
 let id = 0
 function trade(price: number, size: number, time: number, market: MarketId = 'BTC-USD') {
@@ -21,7 +21,7 @@ function trade(price: number, size: number, time: number, market: MarketId = 'BT
 
 describe('the Session stats of a Market', () => {
   it('are empty before the first Trade', () => {
-    expect(createMarketState().markets['BTC-USD'].stats).toEqual({
+    expect(marketOf(createMarketState(), 'BTC-USD').stats).toEqual({
       open: null,
       high: null,
       low: null,
@@ -39,21 +39,21 @@ describe('the Session stats of a Market', () => {
     ] as const) {
       applyEvent(state, trade(price, size, time))
     }
-    expect(state.markets['BTC-USD'].stats).toEqual({
+    expect(state.markets['BTC-USD']!.stats).toEqual({
       open: 5000,
       high: 5040,
       low: 4990,
       volume: 11,
     })
-    expect(state.markets['BTC-USD'].lastPrice).toBe(5010)
-    expect(state.markets['ETH-USD'].stats.volume).toBe(0)
+    expect(state.markets['BTC-USD']!.lastPrice).toBe(5010)
+    expect(state.markets['ETH-USD']).toBeUndefined()
   })
 
   it('open at the earliest Trade by exchange time, when one arrives late', () => {
     const state = createMarketState()
     applyEvent(state, trade(5000, 1, 200))
     applyEvent(state, trade(4900, 1, 100))
-    expect(state.markets['BTC-USD'].stats.open).toBe(4900)
+    expect(state.markets['BTC-USD']!.stats.open).toBe(4900)
   })
 
   it('count a Trade sent again after a resubscribe once', () => {
@@ -61,6 +61,6 @@ describe('the Session stats of a Market', () => {
     const again = trade(5000, 7, 10)
     applyEvent(state, again)
     applyEvent(state, again)
-    expect(state.markets['BTC-USD'].stats.volume).toBe(7)
+    expect(state.markets['BTC-USD']!.stats.volume).toBe(7)
   })
 })

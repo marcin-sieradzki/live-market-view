@@ -2,7 +2,8 @@ import type { BookSide } from './book.ts'
 import { copyCandlesBefore, newestCandle, putCandle, type Building } from './candle-series.ts'
 import {
   INTERVALS,
-  MARKETS,
+  marketOf,
+  marketsIn,
   type ConnectionState,
   type Interval,
   type MarketId,
@@ -38,7 +39,8 @@ interface MarketSnapshot {
 export interface Snapshot {
   connection: ConnectionState
   gaps: number
-  markets: Record<MarketId, MarketSnapshot>
+  /** The Markets market state held at that moment, and only those. */
+  markets: Partial<Record<MarketId, MarketSnapshot>>
 }
 
 function saveSide(side: BookSide, levels: number): SideSnapshot {
@@ -57,9 +59,9 @@ function restoreSide(side: BookSide, saved: SideSnapshot): void {
 }
 
 export function takeSnapshot(state: MarketState, levels = SNAPSHOT_LEVELS): Snapshot {
-  const markets = {} as Record<MarketId, MarketSnapshot>
-  for (const market of MARKETS) {
-    const data = state.markets[market]
+  const markets: Snapshot['markets'] = {}
+  for (const market of marketsIn(state)) {
+    const data = state.markets[market]!
     const newest = {} as Record<Interval, Building | null>
     for (const interval of INTERVALS) newest[interval] = newestCandle(data.candles[interval])
     markets[market] = {
@@ -78,6 +80,10 @@ export function takeSnapshot(state: MarketState, levels = SNAPSHOT_LEVELS): Snap
   return { connection: state.connection, gaps: state.gaps, markets }
 }
 
+/** The Markets a Snapshot holds. */
+const savedIn = (snapshot: Snapshot) =>
+  Object.entries(snapshot.markets) as [MarketId, MarketSnapshot][]
+
 /**
  * Puts a Snapshot's Books, their Stale flags, the Gaps so far and the Connection state into
  * `state`, so a Gap recorded live shows when Replay seeks past it (ADR 0007).
@@ -85,9 +91,8 @@ export function takeSnapshot(state: MarketState, levels = SNAPSHOT_LEVELS): Snap
 export function restoreBooks(state: MarketState, snapshot: Snapshot): void {
   state.connection = snapshot.connection
   state.gaps = snapshot.gaps
-  for (const market of MARKETS) {
-    const { book } = state.markets[market]
-    const saved = snapshot.markets[market]
+  for (const [market, saved] of savedIn(snapshot)) {
+    const { book } = marketOf(state, market)
     restoreSide(book.bids, saved.bids)
     restoreSide(book.asks, saved.asks)
     book.seq = saved.seq
@@ -101,9 +106,9 @@ export function restoreBooks(state: MarketState, snapshot: Snapshot): void {
  * as they are, then that newest Candle as it stood.
  */
 export function seedFromSnapshot(state: MarketState, snapshot: Snapshot, history: MarketState) {
-  for (const market of MARKETS) {
-    const data = state.markets[market]
-    const saved = snapshot.markets[market]
+  for (const [market, saved] of savedIn(snapshot)) {
+    const data = marketOf(state, market)
+    const before = history.markets[market]
     data.lastPrice = saved.lastPrice
     data.lastTradeTime = saved.lastTradeTime
     data.lastTradeId = saved.lastTradeId
@@ -113,7 +118,7 @@ export function seedFromSnapshot(state: MarketState, snapshot: Snapshot, history
       const newest = saved.newest[interval]
       const series = data.candles[interval]
       if (!newest) continue
-      copyCandlesBefore(history.markets[market].candles[interval], series, newest.start)
+      if (before) copyCandlesBefore(before.candles[interval], series, newest.start)
       putCandle(series, newest)
     }
   }
@@ -122,8 +127,8 @@ export function seedFromSnapshot(state: MarketState, snapshot: Snapshot, history
 /** Bytes a Snapshot's typed arrays take. */
 export function snapshotBytes(snapshot: Snapshot): number {
   let bytes = 0
-  for (const market of MARKETS) {
-    for (const side of [snapshot.markets[market].bids, snapshot.markets[market].asks]) {
+  for (const [, saved] of savedIn(snapshot)) {
+    for (const side of [saved.bids, saved.asks]) {
       bytes += side.prices.byteLength + side.sizes.byteLength
     }
   }

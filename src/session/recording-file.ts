@@ -3,6 +3,8 @@ import {
   createMarketState,
   INTERVALS,
   MARKETS,
+  marketOf,
+  marketsIn,
   type Interval,
   type MarketId,
   type MarketState,
@@ -162,13 +164,13 @@ export async function encodeRecording(
   const first = recording.chunks[0]
   const history: Partial<Record<MarketId, Partial<Record<Interval, Float64Array>>>> = {}
   if (first) {
-    for (const market of MARKETS) {
+    for (const market of marketsIn(live)) {
       const series: Partial<Record<Interval, Float64Array>> = {}
       for (const interval of INTERVALS) {
-        const newest = first.snapshot.markets[market].newest[interval]
+        const newest = first.snapshot.markets[market]?.newest[interval]
         const before = newest ? newest.start : -Infinity
         series[interval] = packCandles(
-          candlesBefore(live.markets[market].candles[interval], before),
+          candlesBefore(live.markets[market]!.candles[interval], before),
         )
       }
       history[market] = series
@@ -303,8 +305,8 @@ export async function decodeRecording(bytes: Uint8Array | ArrayBuffer): Promise<
     for (const interval of INTERVALS) {
       const packed = body.history?.[market]?.[interval]
       if (!packed) continue
-      for (const candle of unpackCandles(packed))
-        putCandle(history.markets[market].candles[interval], candle)
+      const series = marketOf(history, market).candles[interval]
+      for (const candle of unpackCandles(packed)) putCandle(series, candle)
     }
   }
   return {

@@ -74,10 +74,10 @@ describe('the fixture Recording, from the Feed through the Session', () => {
       }
     }
     for (const market of ['BTC-USD', 'ETH-USD'] as const) {
-      const { bids, asks } = book.markets[market].book
+      const { bids, asks } = book.markets[market]!.book
       expect(bids.prices.length).toBeGreaterThan(16)
-      expect(bestBid(book.markets[market].book)!.price).toBeLessThan(
-        bestAsk(book.markets[market].book)!.price,
+      expect(bestBid(book.markets[market]!.book)!.price).toBeLessThan(
+        bestAsk(book.markets[market]!.book)!.price,
       )
       expect(rows[market].bids).toEqual(topLevels(bids, 16).map((l) => [l.price, l.size]))
       expect(rows[market].asks).toEqual(topLevels(asks, 16).map((l) => [l.price, l.size]))
@@ -174,7 +174,7 @@ describe('a millisecond of Trades, from the adapter into market state', () => {
     })
     const state = createMarketState()
     for (const event of parseMessage(message, 0, FALLBACK_INCREMENTS)) applyEvent(state, event)
-    const btc = state.markets['BTC-USD']
+    const btc = state.markets['BTC-USD']!
     expect(btc.stats).toEqual({ open: 5695800, high: 5696200, low: 5695800, volume: 600000 })
     expect(btc.trades.total).toBe(3)
     expect(btc.lastPrice).toBe(5696200)

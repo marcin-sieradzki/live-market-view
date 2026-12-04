@@ -6,11 +6,12 @@ import {
 } from '../market/candle-series.ts'
 import {
   INTERVALS,
-  MARKETS,
+  marketsIn,
   type Candle,
   type ConnectionState,
   type Interval,
   type Increments,
+  type MarketData,
   type MarketId,
   type MarketState,
   type SessionStats,
@@ -77,6 +78,11 @@ export interface BookChange {
 }
 
 export interface MarketChange {
+  /**
+   * The Market is new to this state, or joined it again after it was removed: the view drops what
+   * it kept of it before applying this change, which carries it from scratch.
+   */
+  fresh?: true
   increments?: Increments
   lastPrice?: number
   /** Sent whenever a Trade changed them. */
@@ -150,6 +156,8 @@ export interface FrameUpdate {
 }
 
 interface Sent {
+  /** The Market's data these were sent from; another one means the Market joined again. */
+  data: MarketData
   increments: Increments | null
   lastPrice: number | null
   stale: boolean
@@ -249,10 +257,14 @@ export function createFrameUpdater() {
   let account: AccountView | null = null
   let connection: ConnectionState = 'offline'
   let gaps = 0
-  const sent = {} as Record<MarketId, Sent>
-  const candlesSent = {} as Record<MarketId, Record<Interval, CandlesSent>>
-  for (const market of MARKETS) {
-    sent[market] = {
+  const sent: Partial<Record<MarketId, Sent>> = {}
+  const candlesSent: Partial<Record<MarketId, Record<Interval, CandlesSent>>> = {}
+  /** What has been sent of a Market, from nothing when it is new to `state` or joined it again. */
+  const sentFor = (market: MarketId, data: MarketData) => {
+    const before = sent[market]
+    if (before?.data === data) return { last: before, candles: candlesSent[market]!, fresh: false }
+    const last: Sent = {
+      data,
       increments: null,
       lastPrice: null,
       stale: false,
@@ -262,10 +274,14 @@ export function createFrameUpdater() {
       bids: emptyRows(),
       asks: emptyRows(),
     }
-    candlesSent[market] = {} as Record<Interval, CandlesSent>
+    const candles = {} as Record<Interval, CandlesSent>
     for (const interval of INTERVALS) {
-      candlesSent[market][interval] = { revision: 0, edits: 0, newest: -Infinity }
+      candles[interval] = { revision: 0, edits: 0, newest: -Infinity }
     }
+    sent[market] = last
+    candlesSent[market] = candles
+    // A Market seen before was removed and joined again: the view drops what it kept of it.
+    return { last, candles, fresh: before !== undefined }
   }
 
   return {
@@ -298,11 +314,12 @@ export function createFrameUpdater() {
         gaps = state.gaps
         changed = true
       }
-      for (const market of MARKETS) {
-        const data = state.markets[market]
-        const last = sent[market]
+      for (const market of marketsIn(state)) {
+        const data = state.markets[market]!
+        const { last, candles: candlesOf, fresh } = sentFor(market, data)
         const change: MarketChange = {}
-        let marketChanged = false
+        let marketChanged = fresh
+        if (fresh) change.fresh = true
         if (wanted.panel === 'trades') {
           const from = Math.max(last.tradesSeen, data.trades.total - TRADE_ROWS)
           const trades = tradesSince(data.trades, from)
@@ -351,7 +368,7 @@ export function createFrameUpdater() {
           marketChanged = true
         }
         for (const interval of INTERVALS) {
-          const candles = candleChange(data.candles[interval], candlesSent[market][interval])
+          const candles = candleChange(data.candles[interval], candlesOf[interval])
           if (!candles) continue
           change.candles ??= {}
           change.candles[interval] = candles

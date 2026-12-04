@@ -65,9 +65,12 @@ export function resetTrades(): void {
   for (const market of MARKETS) resetPending.add(market)
 }
 
-/** Drops the Trades listed at once, for a Frame update that starts a new state (Replay, Back to live). */
-export function clearTrades(): void {
-  for (const market of MARKETS) {
+/**
+ * Drops the Trades listed at once, for a Frame update that starts a new state (Replay, Back to
+ * live), or one Market's, when it joins the state again.
+ */
+export function clearTrades(only?: MarketId): void {
+  for (const market of only ? [only] : MARKETS) {
     resetPending.delete(market)
     mirrors[market] = { items: new Array<Trade | undefined>(TRADE_ROWS), total: 0 }
   }
