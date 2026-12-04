@@ -21,3 +21,12 @@ All of it runs over one WebSocket. Coinbase's sequence number is one counter per
 ## Layout
 
 Direction M2 on the design canvas (Marcin, 2026-12-04): Market tabs across the top bar, a "+ Market" button opening the Market picker, and T2 below unchanged. M1 (a watchlist rail on the left) took about 240 px from the chart and streamed only the Market on screen, so switching meant waiting for a fresh snapshot.
+
+## As built (spec #33, 2026-12-04)
+
+- The Market picker's cap is 36 KB gzipped. `npm run budget` counts toward it the picker's chunk and any chunk only the picker's chunks import (ui-sdk's Dialog splits off `sheet-presentation`, 13.2 KB). ui-sdk's Command was measured at 12 KB on its own, so the picker's rows are buttons under a plain search field, with Up and Down moving focus between them.
+- The first load made room by building tailwind-merge with only the class groups the app uses (ADR 0015), dropping Vite's modulepreload polyfill, and keeping the Market names, 24h volume and the 1-hour lines in the picker's chunk. It stands at 150.0 KB: the next first-load byte needs room found first.
+- Every Market's increments load at start, so a Market that joins never waits for them. The `ticker` channel is not recorded: tabs and picker rows show live figures in Replay too.
+- A Market joining or leaving the streamed set marks its Book Stale with the reasons `joined` and `left`; the Feed's connection state does not change.
+- Snapshots keep the streamed Markets, so a seek knows which Markets the Recording holds at the Playhead. The `.lmvr` file is version 2: its manifest, at the head of the gzipped payload, lists the Markets it holds; the 8-byte fixed header only gained the version number. A version 1 file reads as BTC-USD and ETH-USD.
+- The 1-hour lines are fetched by the worker with the trading chunk's Candle fetcher (one request a Market), so the first load carries no second fetcher.
