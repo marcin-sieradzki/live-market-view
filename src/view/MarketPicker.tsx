@@ -1,8 +1,16 @@
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@ui-sdk/react/dialog'
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from '@ui-sdk/react/segmented-control'
+import { Toggle } from '@ui-sdk/react/toggle'
+import { useState, type KeyboardEvent } from 'react'
 import { MARKETS, type MarketId, type TickerView } from '../session/protocol.ts'
 import { MARKET_NAMES } from './market-names.ts'
 import { alsoPaint, attachTicker, streamed, tickers, write } from './tickers.ts'
-import { useUi } from './ui-store.ts'
+import { pickerRows, type PickerFilter } from './picker-rows.ts'
+import { heldMarkets, useUi } from './ui-store.ts'
 
 /** 24h volume in USD, to rank Markets by: base volume times price, both in their units. */
 function volumeUsd(ticker: TickerView | undefined): number {
@@ -36,45 +44,118 @@ function status(
   return streamed.includes(market) ? 'Streaming' : 'Ticker only'
 }
 
+const FILTERS: { value: PickerFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'starred', label: 'Starred' },
+  { value: 'held', label: 'Held' },
+]
+const isFilter = (value: unknown): value is PickerFilter => FILTERS.some((f) => f.value === value)
+
+/** Up and Down move between the search field and the rows that can be picked; Enter picks. */
+function moveFocus(event: KeyboardEvent<HTMLElement>): void {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+  const stops = [
+    ...event.currentTarget.querySelectorAll<HTMLElement>('input, [data-row]:not(:disabled)'),
+  ]
+  if (stops.length < 2) return
+  event.preventDefault()
+  const at = stops.indexOf(document.activeElement as HTMLElement)
+  const step = event.key === 'ArrowDown' ? 1 : -1
+  stops[(at + step + stops.length) % stops.length]!.focus()
+}
+
 /**
  * The Market picker (ADR 0018): every Market on offer with its price, 24h change and 24h volume,
- * by volume; picking one opens its tab and puts it on screen. The rows are ordered when it opens,
- * not as figures move; the frame loop writes the figures (ADR 0002). It loads in its own chunk,
- * with its own cap in `npm run budget`.
+ * searched by base asset or name, starred Markets first, then by volume; picking one opens its
+ * tab and puts it on screen. The rows are ordered when it opens, not as figures move; the frame
+ * loop writes the figures (ADR 0002). It loads in its own chunk, with its own cap in
+ * `npm run budget`.
  */
 export default function MarketPicker() {
   const shown = useUi((s) => s.market)
   const file = useUi((s) => s.fileMarkets)
   const own = useUi((s) => s.tabs)
   const recorded = useUi((s) => s.replayMarkets)
+  const starred = useUi((s) => s.starred)
+  const { openMarket, setPicking, toggleStar } = useUi.getState()
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<PickerFilter>('all')
+  const [volumes] = useState(() => MARKETS.map((market) => volumeUsd(tickers[market])))
   const tabs = file ?? own
   // In Replay a Market the Recording does not hold at the Playhead cannot be shown (ADR 0018).
   const absent = (market: MarketId) =>
     (recorded !== null && !recorded.includes(market)) || (file !== null && !file.includes(market))
-  const { openMarket, setPicking } = useUi.getState()
-  const rows = [...MARKETS].sort((a, b) => volumeUsd(tickers[b]) - volumeUsd(tickers[a]))
+  const rows = pickerRows({
+    query,
+    filter,
+    starred,
+    held: heldMarkets(),
+    volume: (market) => volumes[MARKETS.indexOf(market)]!,
+  })
+  const pick = (market: MarketId) => {
+    openMarket(market)
+    setPicking(false)
+  }
   return (
     <Dialog open onOpenChange={(open) => setPicking(open)}>
-      <DialogContent className="fixed inset-0 m-auto flex h-fit max-h-[80vh] w-[min(520px,calc(100vw-24px))] flex-col gap-2 rounded-[14px] border border-hair bg-panel p-3 text-fg shadow-[0_8px_24px_rgb(0_0_0/0.25)]">
+      <DialogContent
+        initialFocus="#market-search"
+        onKeyDown={moveFocus}
+        className="fixed inset-0 m-auto flex h-fit max-h-[80vh] w-[min(520px,calc(100vw-24px))] flex-col gap-2 rounded-[14px] border border-hair bg-panel p-3 text-fg shadow-[0_8px_24px_rgb(0_0_0/0.25)]"
+      >
         <div className="flex items-center justify-between">
           <DialogTitle className="m-0 text-[15px] font-semibold">Markets</DialogTitle>
           <DialogClose className="h-8 rounded-[8px] border-hair bg-raise px-2.5 text-[13px] text-fg">
             Close
           </DialogClose>
         </div>
+        <input
+          id="market-search"
+          type="search"
+          aria-label="Search Markets"
+          placeholder="Search by asset or name"
+          autoComplete="off"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            const first = rows.find((market) => !absent(market))
+            if (event.key === 'Enter' && first) pick(first)
+          }}
+          className="h-[34px] w-full min-w-0 rounded-[9px] border-0 bg-raise px-2.5 text-[13px] text-fg shadow-[inset_0_0_0_1px_var(--hair)] placeholder:text-mut"
+        />
+        <SegmentedControl
+          aria-label="Show"
+          value={filter}
+          onValueChange={(value) => {
+            if (isFilter(value)) setFilter(value)
+          }}
+          className="grid w-[210px] grid-cols-3 rounded-[9px] border-hair bg-raise p-[2px]"
+        >
+          <SegmentedControlIndicator className="rounded-[7px] border-0 bg-panel shadow-[0_0_0_1px_var(--hair)]" />
+          {FILTERS.map(({ value, label }) => (
+            <SegmentedControlItem
+              key={value}
+              value={value}
+              className="h-7 text-[12.5px] font-medium text-mut data-checked:text-fg"
+            >
+              {label}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+        <p role="status" className="m-0 text-[12px] text-mut">
+          {rows.length === 0 ? 'No Markets match.' : ''}
+        </p>
         <ul className="m-0 flex list-none flex-col overflow-y-auto p-0">
           {rows.map((market) => (
-            <li key={market}>
+            <li key={market} className="flex items-center gap-1">
               <button
                 type="button"
+                data-row=""
                 disabled={absent(market)}
                 ref={attachTicker}
                 data-ticker={market}
-                onClick={() => {
-                  openMarket(market)
-                  setPicking(false)
-                }}
-                className="font-number grid h-11 w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 rounded-[8px] border-0 bg-transparent px-2 text-left text-[13px] text-fg tabular-nums hover:bg-raise disabled:opacity-50"
+                onClick={() => pick(market)}
+                className="font-number grid h-11 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 rounded-[8px] border-0 bg-transparent px-2 text-left text-[13px] text-fg tabular-nums hover:bg-raise disabled:opacity-50"
               >
                 <span className="flex min-w-0 flex-col">
                   <span className="font-semibold">{market}</span>
@@ -98,6 +179,20 @@ export default function MarketPicker() {
                   <span className="text-[11.5px] text-mut">24h vol</span>
                 </span>
               </button>
+              <Toggle
+                aria-label={`Star ${market}`}
+                pressed={starred.includes(market)}
+                onPressedChange={() => toggleStar(market)}
+                className="grid size-8 shrink-0 place-items-center rounded-[8px] border-0 bg-transparent text-mut hover:bg-raise data-pressed:bg-transparent data-pressed:text-fg"
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  aria-hidden="true"
+                  className={`size-4 stroke-current stroke-[1.4] ${starred.includes(market) ? 'fill-current' : 'fill-none'}`}
+                >
+                  <path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z" />
+                </svg>
+              </Toggle>
             </li>
           ))}
         </ul>
