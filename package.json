@@ -23,7 +23,8 @@
     "perf:phone": "node scripts/phone-frames.mjs",
     "perf:stress": "node scripts/stress-frames.mjs",
     "a11y": "npm run build && node scripts/a11y.mjs",
-    "journey": "npm run build && node scripts/trading-journey.mjs"
+    "journey": "npm run build && node scripts/trading-journey.mjs",
+    "journey:markets": "npm run build && node scripts/markets-journey.mjs"
   },
   "dependencies": {
     "@fontsource/familjen-grotesk": "^5.3.0",
