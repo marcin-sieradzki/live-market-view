@@ -348,7 +348,7 @@ Node 22.
 
 - `npm run dev`: the app on the live Coinbase Feed. Add `?feed=fixture` to play the recorded minute in `fixtures/coinbase-60s.ndjson` instead (no network; regenerate it with `npm run fixture`).
 - `npm run check`: types, lint (including the layer rule of ADR 0009), format and unit tests.
-- `npm run build && npm run budget`: the static build, and the 150 KB gzipped JavaScript budget.
+- `npm run build && npm run budget`: the static build, measured against the 150 KB gzipped first-load target and the 25 KB trading-chunk target. Going over is a warning, not a failure ([ADR 0019](docs/adr/0019-exits-are-dragged-on-the-chart-and-the-budget-is-a-target.md)).
 - `npm run a11y`: builds, then runs axe in both themes on each side tab, the Market picker and a Stale Book (`scripts/a11y.mjs`); it needs Playwright's Chromium, so it is not part of `npm run check`.
 - `npm run journey:markets`: builds, then walks the Market tabs and picker in a browser (`scripts/markets-journey.mjs`): opening by click and by `/`, search, stars, the cap of 4, a Stop-loss toast with Show in a Market off screen, and the phone layout. Like `npm run journey`, it runs on Marcin's computer.
 
