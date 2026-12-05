@@ -348,6 +348,10 @@ The chosen design (direction D, "Pro", 2026-12-02), with its layout, colour toke
 
 The decisions behind the architecture, and why they were made, are in [`docs/adr`](docs/adr). The words used for the domain are in [`GLOSSARY.md`](GLOSSARY.md).
 
+## Analytics
+
+The site uses [Vercel Web Analytics](https://vercel.com/docs/analytics) for page views only: no cookies, no custom events, and nothing about trades or Positions. It is left out of fixture and Stress runs (`?feed=fixture`, `?stress=1`), which tests and measurements use. In `npm run dev` it loads Vercel's debug script, which logs to the console and records nothing.
+
 ## Running it
 
 Node 22.
@@ -402,3 +406,5 @@ Paper trading (2026-12-03, after its code review): the first load is 149.9 KB (t
 Markets (2026-12-04, spec #33): the first load is 150.0 KB (the app 137.6 KB, the worker 12.4 KB), right at the budget. The bytes came from tailwind-merge built with only the class groups the app uses (about 7 KB raw), Vite's modulepreload polyfill left out, and the Market names, 24h volume and 1-hour lines kept in the picker's chunk. The Market picker loads on its first open in chunks with a 36 KB cap of their own: 33.9 KB (the picker 20.7 KB and ui-sdk's Dialog part 13.2 KB). ui-sdk's Command would have been the natural search list, but it alone is 12 KB, so the rows are buttons with a search field above them. The trading chunks are at 24.8 KB of their 25 KB; the picker's 1-hour Candles come from the trading chunk's Candle fetcher rather than a second one.
 
 Exits on the chart (2026-12-05, spec #45): the budgets became targets ([ADR 0019](docs/adr/0019-exits-are-dragged-on-the-chart-and-the-budget-is-a-target.md)), and `npm run budget` warns instead of failing. The first load is 150.5 KB, 0.5 KB over its 150 KB target (the app 138.1 KB, the worker 12.4 KB): the chart's hand-off of pointer events to the exit drag and the kept exit unit. The trading chunks are 30.1 KB, 5.1 KB over their 25 KB target (the view's trading UI 22.2 KB, the Paper account in the worker 7.4 KB, the Candle fetcher 0.5 KB): the exit drag, the edit card, the units and their arithmetic. Both are debt to work down. The edit card is a small form over the chart and, on a phone, a native `<dialog>`, as the ticket sheet is, rather than ui-sdk's Popover or Drawer.
+
+Web Analytics (2026-12-05): `@vercel/analytics` adds 0.8 KB to the first load, now 151.3 KB, 1.3 KB over its 150 KB target (the app 138.5 KB, the worker 12.4 KB, the bundler's runtime 0.4 KB). The trading and picker chunks are unchanged.
