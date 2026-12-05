@@ -54,7 +54,8 @@ let pointerId: number | null = null
 let longPress: ReturnType<typeof setTimeout> | undefined
 let seq = 0
 
-const positionOf = (market: MarketId): PositionValue | null =>
+/** The Market's open Position as the account last showed it. */
+export const positionOf = (market: MarketId): PositionValue | null =>
   trading.account?.positions.find((p) => p.market === market) ?? null
 
 function sceneNow(): DragScene | null {

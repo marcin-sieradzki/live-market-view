@@ -7,13 +7,12 @@ import {
 import { useId, useState, type FormEvent } from 'react'
 import type { MarketId } from '../session/protocol.ts'
 import { attachAccount, incrementsFor } from './account-panel.ts'
-import { attachExitCard, editCard, saveCard } from './chart-exits.ts'
+import { attachExitCard, editCard, positionOf, saveCard } from './chart-exits.ts'
 import { cn } from './cn.ts'
 import type { ExitKind, Exits } from './exit-drag.ts'
 import { basisOfPosition, EXIT_UNITS, exitHint, exitText, type ExitUnit } from './exit-units.ts'
 import { exitsFrom, PRICE_INPUT } from './exits.ts'
 import { sendPaper } from './paper-commands.ts'
-import { trading } from './trading-bridge.ts'
 import { useUi } from './ui-store.ts'
 
 const LABEL = 'font-number text-[10px] tracking-[0.12em] text-mut uppercase'
@@ -26,9 +25,6 @@ const EXAMPLE: Record<ExitUnit, string> = {
   percent: 'None, or 1.5',
   pnl: 'None, or 25',
 }
-
-const positionOf = (market: MarketId) =>
-  trading.account?.positions.find((p) => p.market === market) ?? null
 
 function isExitUnit(value: string | null): value is ExitUnit {
   return EXIT_UNITS.includes(value as ExitUnit)
