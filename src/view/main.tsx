@@ -6,6 +6,7 @@ import '@fontsource/jetbrains-mono/latin-600.css'
 import './styles.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { inject } from '@vercel/analytics'
 import { App } from './App.tsx'
 import { startFrameLoop } from './frame-loop.ts'
 import { stressSettingsFrom, type StressSettings } from '../session/protocol.ts'
@@ -56,6 +57,10 @@ if (stress) {
     },
   })
 }
+
+// Vercel Web Analytics: page views only, cookieless (Hobby plan, no custom events). Not for test
+// and Stress runs, which play the fixture or a Recording rather than the live Feed.
+if (feed === 'live') inject({ mode: import.meta.env.DEV ? 'development' : 'production' })
 
 // A panel's error boundary has handled the error and shows it in the panel (ADR 0007).
 const onCaughtError = (error: unknown) => console.warn('A panel crashed and shows an error', error)
