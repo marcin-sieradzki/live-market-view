@@ -116,6 +116,10 @@ _Avoid_: TP/SL in prose, target
 Halfway between the best bid and the best ask; what open Positions are valued at.
 _Avoid_: mark price (venues compute that differently)
 
+**Breakeven**:
+The price at which closing a Position nets $0 after the fees to open and close it.
+_Avoid_: entry (the entry price is before fees)
+
 **Margin**:
 The part of the balance set aside for one Position: its size times its entry price, divided by its leverage.
 _Avoid_: collateral
