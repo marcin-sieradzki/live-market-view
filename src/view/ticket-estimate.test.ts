@@ -24,6 +24,7 @@ const resting: Estimate = {
   margin: 99_000_000,
   liquidation: 9_009_000,
   rests: BTC / 100,
+  position: null,
 }
 
 describe('the ticket’s estimate for a limit Order (spec story 11)', () => {

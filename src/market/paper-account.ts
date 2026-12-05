@@ -1,6 +1,7 @@
 import { MARKETS, type Increments, type MarketEvent, type MarketId } from '../feed/events.ts'
 import type { BookSide } from './book.ts'
 import { readMarket, type MarketState } from './market-state.ts'
+import { divide, pnlAt, scaleOf, TAKER_FEE, type Held, type Scale } from './exit-math.ts'
 
 /**
  * The Paper account (ADR 0017): pure, beside market state in the worker. It reads the Book to walk
@@ -13,8 +14,6 @@ export const MONEY_PER_USD = 1_000_000
 export const STARTING_BALANCE = 10_000 * MONEY_PER_USD
 /** Under this an Order is refused. */
 export const MIN_ORDER = 10 * MONEY_PER_USD
-/** 0.05% of the notional, charged on every Fill that takes from the Book. */
-const TAKER_FEE = { per: 5n, of: 10_000n }
 /** Liquidation when the margin left falls below 0.5% of the size at the Mid price (ADR 0017). */
 const MAINTENANCE = { per: 5n, of: 1_000n }
 export const MAX_LEVERAGE = 10
@@ -203,6 +202,9 @@ export interface PositionValue {
   /** The Mid price in ticks, rounded; null while a side of the Book is empty. */
   mid: number | null
   margin: number
+  /** What the size cost and the fees paid opening it: with the margin, what `pnlClosedAt` needs. */
+  cost: number
+  fees: number
   unrealised: number
   /**
    * Ticks: the Mid price at or beyond which the Position is liquidated (at or below for a long, at
@@ -217,6 +219,11 @@ export interface PositionValue {
    */
   atTakeProfit: number | null
   atStopLoss: number | null
+  /**
+   * Breakeven in ticks (GLOSSARY): the first price at which closing the whole Position as a taker
+   * loses nothing after the fees to open and close it; null until the Market's increments arrive.
+   */
+  breakeven: number | null
   /**
    * Set while the Market's Book is Stale: its prices are paused, and no Fill, Take-profit,
    * Stop-loss or Liquidation happens on it until the Book is rebuilt (ADR 0007).
@@ -273,39 +280,6 @@ export function createStats(): TradeStats {
     peak: STARTING_BALANCE,
     maxDrawdown: 0,
   }
-}
-
-/** Money for (ticks × units) is `ticks × units × num ÷ den`, exactly. */
-interface Scale {
-  num: bigint
-  den: bigint
-}
-
-function decimalAsFraction(value: string): { whole: bigint; places: number } {
-  const [int = '0', fraction = ''] = value.split('.')
-  return { whole: BigInt(int + fraction), places: fraction.length }
-}
-
-const scales = new WeakMap<Increments, Scale>()
-
-function scaleOf(increments: Increments): Scale {
-  let scale = scales.get(increments)
-  if (!scale) scales.set(increments, (scale = makeScale(increments)))
-  return scale
-}
-
-function makeScale(increments: Increments): Scale {
-  const tick = decimalAsFraction(increments.price)
-  const unit = decimalAsFraction(increments.size)
-  return {
-    num: tick.whole * unit.whole * BigInt(MONEY_PER_USD),
-    den: 10n ** BigInt(tick.places + unit.places),
-  }
-}
-
-/** a ÷ b for non-negative a and positive b, halves rounded up. */
-function divide(a: bigint, b: bigint): bigint {
-  return (2n * a + b) / (2n * b)
 }
 
 /** a × b ÷ c for safe integers, rounded, with no float in between. */
@@ -893,15 +867,24 @@ function badExits(
   return null
 }
 
-/** The P&L after fees of closing the whole Position at one price as a taker, as `settle` works it. */
-function pnlClosedAt(position: Position, price: number | null, scale: Scale): number | null {
-  if (price === null) return null
-  const priceUnits = BigInt(price) * BigInt(position.size)
-  const notional = Number(divide(priceUnits * scale.num, scale.den))
-  const fee = Number(divide(priceUnits * scale.num * TAKER_FEE.per, scale.den * TAKER_FEE.of))
-  const realised = position.side === 'long' ? notional - position.cost : position.cost - notional
-  const back = Math.max(position.margin + realised - fee, 0)
-  return back - position.margin - (position.fees ?? 0)
+/**
+ * Breakeven (GLOSSARY): the price whose notional, less the taker fee to close, pays back the cost
+ * and the fees to open: (cost + fees) ÷ (1 − 0.05%) for a long, (cost − fees) ÷ (1 + 0.05%) for a
+ * short. Rounded to the tick on the gaining side, so a close there never nets under $0.
+ */
+function breakevenPrice(position: Position, scale: Scale): number | null {
+  const long = position.side === 'long'
+  const fees = position.fees ?? 0
+  const money = BigInt(long ? position.cost + fees : position.cost - fees)
+  if (money <= 0n) return null
+  const top = money * scale.den * TAKER_FEE.of
+  const bottom =
+    BigInt(position.size) *
+    scale.num *
+    (long ? TAKER_FEE.of - TAKER_FEE.per : TAKER_FEE.of + TAKER_FEE.per)
+  const floor = top / bottom
+  const ticks = !long || top % bottom === 0n ? floor : floor + 1n
+  return ticks > 0n ? Number(ticks) : null
 }
 
 /**
@@ -1143,9 +1126,11 @@ export function valueAccount(account: PaperAccount, state: MarketState): Account
     const stopLoss = position.stopLoss ?? null
     let atTakeProfit: number | null = null
     let atStopLoss: number | null = null
+    let breakeven: number | null = null
     if (scale) {
-      atTakeProfit = pnlClosedAt(position, takeProfit, scale)
-      atStopLoss = pnlClosedAt(position, stopLoss, scale)
+      breakeven = breakevenPrice(position, scale)
+      atTakeProfit = takeProfit === null ? null : pnlAt(position, takeProfit, scale)
+      atStopLoss = stopLoss === null ? null : pnlAt(position, stopLoss, scale)
       liquidation = liquidationPrice(position, scale)
       entry = Number(divide(BigInt(position.cost) * scale.den, BigInt(position.size) * scale.num))
       if (twice !== null) {
@@ -1163,12 +1148,15 @@ export function valueAccount(account: PaperAccount, state: MarketState): Account
       entry,
       mid,
       margin: position.margin,
+      cost: position.cost,
+      fees: position.fees ?? 0,
       unrealised: pnl,
       liquidation,
       takeProfit,
       stopLoss,
       atTakeProfit,
       atStopLoss,
+      breakeven,
       ...(data.book.stale ? { paused: true as const } : {}),
     })
   }
@@ -1207,6 +1195,8 @@ export type Estimate = Extract<OrderResult, { filled: true }> & {
   liquidation: number | null
   /** A limit Order's units that rest and fill at its price as maker; none for a market Order. */
   rests?: number
+  /** The Position it leaves, for working out exits in % or P&L $ (ADR 0019); null when none. */
+  position: Held | null
 }
 
 export interface TicketEstimate {
@@ -1253,7 +1243,16 @@ function estimateOrder(
     slippage: Math.abs(result.price - best),
     margin: opened,
     liquidation: liquidationAfter(copy, state, order.market),
+    position: heldAfter(copy, order.market),
   }
+}
+
+/** The Position an estimated Order leaves on the copy, as exits are worked out from it. */
+function heldAfter(account: PaperAccount, market: MarketId): Held | null {
+  const position = account.positions[market]
+  if (!position) return null
+  const { side, size, cost, margin, fees = 0 } = position
+  return { side, size, cost, margin, fees }
 }
 
 function liquidationAfter(account: PaperAccount, state: MarketState, market: MarketId) {
@@ -1292,6 +1291,7 @@ function estimateLimit(
     slippage: crossed ? Math.abs(crossed.price - best) : 0,
     margin: placed.opened + rested.opened,
     liquidation: liquidationAfter(copy, state, order.market),
+    position: heldAfter(copy, order.market),
     rests,
   }
 }

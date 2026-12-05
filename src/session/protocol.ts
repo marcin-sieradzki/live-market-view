@@ -51,6 +51,8 @@ export type {
   Ticket,
   TicketEstimate,
 } from '../market/paper-account.ts'
+export { percentOf, pnlClosedAt, priceForPercent, priceForPnl } from '../market/exit-math.ts'
+export type { Held } from '../market/exit-math.ts'
 export { RECORDING_FILE_EXTENSION } from './recording-file.ts'
 export type { ReplayCommand, ReplaySpeed } from './session.ts'
 export { STRESS_AFTER, STRESS_LOADS, stressSettingsFrom } from './stress.ts'

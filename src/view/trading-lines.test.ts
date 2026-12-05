@@ -13,12 +13,15 @@ const long: PositionValue = {
   entry: 9_708_950,
   mid: 9_706_250,
   margin: 1_000_000_000,
+  cost: 3_000_065_550,
+  fees: 1_500_033,
   unrealised: -830_000,
   liquidation: 6_505_159,
   takeProfit: 9_747_800,
   stopLoss: 9_679_800,
   atTakeProfit: 10_500_000,
   atStopLoss: -10_510_000,
+  breakeven: 9_718_665,
 }
 
 function account(positions: PositionValue[], orders: AccountView['orders'] = []): AccountView {
