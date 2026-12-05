@@ -26,6 +26,17 @@ export interface TradingView {
     increment: string,
     palette: Palette,
   ): void
+  /**
+   * A pointer event on the chart, before the chart pans with it (ADR 0019): `claimed` when the
+   * press is on a Take-profit or Stop-loss line, `over` when a mouse could grab one there.
+   */
+  exitPointer(
+    type: 'down' | 'move' | 'up' | 'cancel',
+    id: number,
+    pointerType: string,
+    x: number,
+    y: number,
+  ): 'claimed' | 'over' | null
 }
 
 /**

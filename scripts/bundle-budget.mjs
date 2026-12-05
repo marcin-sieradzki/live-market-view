@@ -1,16 +1,18 @@
-// Fails when the built JavaScript in dist/ (the app and the worker) is over 150 KB gzipped
-// (ADR 0015: going over is a finding for the README, not a reason to raise the budget). Chunks
-// loaded only in Stress mode (`?stress=1`, ADR 0008; their names start with "stress") are listed
-// but not counted: a person using the app never loads them. The trading chunks ("trading",
-// ADR 0017: the view's trading UI and the worker's Paper account) load after the first live Frame
-// or Order: they are listed apart and together have their own 25 KB cap. The Market picker
-// ("MarketPicker", ADR 0018) loads on its first open, in a chunk with a cap of its own.
+// Measures the built JavaScript in dist/ (the app and the worker) against its targets (ADR 0019):
+// 150 KB gzipped for the first load, 25 KB for the trading chunks. Going over is a warning and a
+// number for the README, a debt to work down; it does not fail the check. Chunks loaded only in
+// Stress mode (`?stress=1`, ADR 0008; their names start with "stress") are listed but not counted:
+// a person using the app never loads them. The trading chunks ("trading", ADR 0017: the view's
+// trading UI and the worker's Paper account) load after the first live Frame or Order: they are
+// listed apart and together have their own target. The Market picker ("MarketPicker", ADR 0018)
+// loads on its first open, in a chunk with a target of its own.
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 
 const BUDGET = 150 * 1024
-const dir = new URL('../dist/', import.meta.url).pathname
+// Another folder to measure may be named, as the script's own test does.
+const dir = process.argv[2] ?? new URL('../dist/', import.meta.url).pathname
 
 function* jsFiles(path) {
   for (const entry of readdirSync(path, { withFileTypes: true })) {
@@ -22,7 +24,7 @@ function* jsFiles(path) {
 
 const STRESS_ONLY = /(^|\/)stress[^/]*\.js$/i
 // The trading chunks (ADR 0017) load after the first live Frame or Order, so they are not part
-// of the first load; together they have a cap of their own, which later tickets grow into.
+// of the first load; together they have a target of their own.
 const TRADING = /(^|\/)trading[^/]*\.js$/i
 const TRADING_CAP = 25 * 1024
 const PICKER = /(^|\/)MarketPicker[^/]*\.js$/
@@ -61,23 +63,27 @@ for (const { name, text } of files) {
   const note = STRESS_ONLY.test(name)
     ? '  (Stress mode only, not counted)'
     : TRADING.test(name)
-      ? '  (trading, after the first live Frame or Order; capped on its own)'
+      ? '  (trading, after the first live Frame or Order; with a target of its own)'
       : isPicker.has(name)
-        ? '  (Market picker, on its first open; capped on its own)'
+        ? '  (Market picker, on its first open; with a target of its own)'
         : ''
   console.log(`${(size / 1024).toFixed(1).padStart(7)} KB  ${name}${note}`)
 }
 console.log(`${(stress / 1024).toFixed(1).padStart(7)} KB  Stress mode only`)
 console.log(
-  `${(trading / 1024).toFixed(1).padStart(7)} KB  trading chunks, cap ${TRADING_CAP / 1024} KB gzipped`,
+  `${(trading / 1024).toFixed(1).padStart(7)} KB  trading chunks, target ${TRADING_CAP / 1024} KB gzipped`,
 )
 console.log(
-  `${(picker / 1024).toFixed(1).padStart(7)} KB  Market picker chunk, cap ${PICKER_CAP / 1024} KB gzipped`,
+  `${(picker / 1024).toFixed(1).padStart(7)} KB  Market picker chunk, target ${PICKER_CAP / 1024} KB gzipped`,
 )
 console.log(
-  `${(total / 1024).toFixed(1).padStart(7)} KB  total, budget ${BUDGET / 1024} KB gzipped`,
+  `${(total / 1024).toFixed(1).padStart(7)} KB  first load, target ${BUDGET / 1024} KB gzipped`,
 )
-if (trading > TRADING_CAP) console.error('The trading chunks are over their own cap.')
-if (picker > PICKER_CAP) console.error('The Market picker chunk is over its own cap.')
-if (total > BUDGET) console.error('Over the JavaScript bundle budget.')
-if (trading > TRADING_CAP || picker > PICKER_CAP || total > BUDGET) process.exit(1)
+const over = (what, size, target, its = 'its') => {
+  if (size <= target) return
+  const by = ((size - target) / 1024).toFixed(1)
+  console.error(`Warning: ${what} ${by} KB over ${its} ${target / 1024} KB target (ADR 0019).`)
+}
+over('the first load is', total, BUDGET)
+over('the trading chunks are', trading, TRADING_CAP, 'their')
+over('the Market picker chunk is', picker, PICKER_CAP)

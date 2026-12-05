@@ -9,7 +9,7 @@ export default defineConfig({
   build: { modulePreload: { polyfill: false } },
   worker: { format: 'es' },
   test: {
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'scripts/**/*.test.mjs'],
     environment: 'node',
   },
 })

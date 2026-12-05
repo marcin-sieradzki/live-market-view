@@ -257,12 +257,15 @@ function sameAccount(a: AccountView, b: AccountView | null): boolean {
       p.entry === q.entry &&
       p.mid === q.mid &&
       p.margin === q.margin &&
+      p.cost === q.cost &&
+      p.fees === q.fees &&
       p.unrealised === q.unrealised &&
       p.liquidation === q.liquidation &&
       p.takeProfit === q.takeProfit &&
       p.stopLoss === q.stopLoss &&
       p.atTakeProfit === q.atTakeProfit &&
       p.atStopLoss === q.atStopLoss &&
+      p.breakeven === q.breakeven &&
       p.paused === q.paused
     )
   })

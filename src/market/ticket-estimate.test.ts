@@ -10,6 +10,7 @@ import {
   type MarketOrder,
   type Ticket,
 } from './paper-account.ts'
+import { percentOf, pnlClosedAt, priceForPercent, priceForPnl, type Held } from './exit-math.ts'
 
 /** Money is in millionths of a dollar. */
 const usd = (dollars: number) => Math.round(dollars * 1_000_000)
@@ -81,9 +82,10 @@ describe('the ticket estimate (seam 7)', () => {
     expect(account).toEqual(before)
     const fill = placeMarketOrder(account, state, typed)
     if (!fill.filled || !estimate || !estimate.filled) throw new Error('expected both to fill')
-    const { slippage, best, margin, liquidation, ...same } = estimate
+    const { slippage, best, margin, liquidation, position: left, ...same } = estimate
     expect(same).toEqual(fill)
     const position = valueAccount(account, state).positions[0]!
+    expect(left).toMatchObject({ size: position.size, cost: position.cost, fees: position.fees })
     expect(margin).toBe(position.margin)
     expect(liquidation).toBe(position.liquidation)
     expect(slippage).toBe(Math.abs(fill.price - best))
@@ -277,5 +279,81 @@ describe('the ticket estimate for a limit Order (spec story 11)', () => {
     // About $9,995 at 50.00: nearly 200 BTC, twice what it buys at the market's 100.00.
     expect(max.units).toBeGreaterThan(199 * BTC)
     expect(max.units).toBeLessThan(200 * BTC)
+  })
+})
+
+describe('exit units: price, % and P&L $ (ADR 0019)', () => {
+  const steps = { price: '0.01', size: '0.00000001' }
+  /** 1 BTC bought at 100.00 as a taker: $100 cost, $0.05 to open. */
+  const long: Held = { side: 'long', size: BTC, cost: usd(100), margin: usd(100), fees: usd(0.05) }
+  /** 1 BTC sold at 99.99 as a taker: 0.05% of $99.99 to open. */
+  const short: Held = {
+    side: 'short',
+    size: BTC,
+    cost: usd(99.99),
+    margin: usd(99.99),
+    fees: usd(0.049995),
+  }
+
+  it('gives the estimate the Position the Order would leave, to convert from', () => {
+    const ticket: Ticket = { ...blank(), size: { units: BTC } }
+    expect(estimateTicket(createPaperAccount(), tight(), ticket).order).toMatchObject({
+      price: 10000,
+      position: long,
+    })
+    const sell: Ticket = { ...ticket, side: 'sell' }
+    expect(estimateTicket(createPaperAccount(), tight(), sell).order).toMatchObject({
+      price: 9999,
+      position: short,
+    })
+  })
+
+  it('adds the Order to a Position already held', () => {
+    const account = createPaperAccount()
+    placeMarketOrder(account, deep(), order({ size: { units: BTC } }))
+    const ticket: Ticket = { ...blank(), size: { units: BTC } }
+    expect(estimateTicket(account, deep(), ticket).order).toMatchObject({
+      position: { side: 'long', size: 2 * BTC, cost: usd(200), fees: usd(0.1) },
+    })
+  })
+
+  it('reads % as the price move from the fill, without leverage, both ways', () => {
+    expect(priceForPercent(10000, 100)).toBe(10100)
+    expect(priceForPercent(10000, -250)).toBe(9750)
+    // 1% of 99.99 is 0.9999: to the nearest tick.
+    expect(priceForPercent(9999, -100)).toBe(9899)
+    expect(percentOf(10000, 10100)).toBe(100)
+    expect(percentOf(10000, 9750)).toBe(-250)
+    expect(percentOf(9999, 9899)).toBe(-100)
+  })
+
+  it('works out a long’s P&L at a price after both fees, and the price for a P&L', () => {
+    // Up $5, less $0.05 to open and 0.05% of $105 to close.
+    expect(pnlClosedAt(long, 10500, steps)).toBe(usd(5 - 0.05 - 0.0525))
+    expect(priceForPnl(long, usd(4.8975), steps)).toBe(10500)
+    // $5 after fees needs $105.05 over 99.95%: 105.1026, so 105.10 to the tick.
+    expect(priceForPnl(long, usd(5), steps)).toBe(10510)
+    // Losing $5 after fees: $95.05 over 99.95% is 95.0975.
+    expect(priceForPnl(long, usd(-5), steps)).toBe(9510)
+    expect(pnlClosedAt(long, 9510, steps)).toBe(usd(-4.9 - 0.05 - 0.04755))
+  })
+
+  it('works out a short’s the other way round', () => {
+    // Bought back at 94.89: $5.10 kept, less $0.049995 to open and 0.05% of $94.89.
+    expect(pnlClosedAt(short, 9489, steps)).toBe(usd(5.1 - 0.049995 - 0.047445))
+    // $5 after fees: $94.940005 over 100.05% is 94.8926.
+    expect(priceForPnl(short, usd(5), steps)).toBe(9489)
+    // Losing $5: $104.940005 over 100.05% is 104.8876.
+    expect(priceForPnl(short, usd(-5), steps)).toBe(10489)
+  })
+
+  it('never loses more than the margin, as a close would not', () => {
+    const leveraged: Held = { ...long, margin: usd(10) }
+    expect(pnlClosedAt(leveraged, 5000, steps)).toBe(usd(-10 - 0.05))
+  })
+
+  it('has no price for a P&L no price can make', () => {
+    expect(priceForPnl(long, usd(-200), steps)).toBeNull()
+    expect(priceForPnl(short, usd(200), steps)).toBeNull()
   })
 })

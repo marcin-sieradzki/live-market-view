@@ -16,3 +16,5 @@ Tests cut in at these seams only. Each is fed from saved data, so no test calls 
 8. **Open Markets**: the open tabs, their last-used times, the Held Markets and an open or close action in; the new tabs and the set of streamed Markets out (ADR 0018). Catches the cap of 4 tabs, closing the least recently used tab that is not Held, the last tab that can't close and the first-visit default. Pure, so tests call it directly.
 
 Painters and the React shell are checked by Playwright journeys on Marcin's computer, not by unit tests: a unit test of canvas calls would test the implementation, not what the person sees.
+
+9. **Exit drag**: the Take-profit and Stop-loss lines with their prices, the price-to-pixel scale, the pointer kind and pointer events in; the grabbed line, the tick-snapped preview price, whether it is valid and the edit card's open, save or cancel out (ADR 0019). Catches hit areas (24 px mouse, 44 px touch, nearest wins), click versus drag, long press on touch, the amber cases and Esc. Pure, so tests call it directly.

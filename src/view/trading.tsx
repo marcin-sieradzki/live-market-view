@@ -9,12 +9,11 @@ import { paintEstimate } from './ticket-estimate.ts'
 import { abandonPaper, settlePaper } from './paper-commands.ts'
 import { trading } from './trading-bridge.ts'
 import { announce } from './frame-loop.ts'
-import { chartLines, paintLines, readLineColours, type LineColours } from './trading-lines.ts'
-import { describeAway, describeNews, describeReply } from './trading-news.ts'
+import { exitPointer, paintExitCard, paintExitLines } from './chart-exits.ts'
+import { ExitCard } from './ExitCard.tsx'
+import { describeAway, describeExits, describeNews, describeReply } from './trading-news.ts'
 import { accountMoved, showToast, Toasts } from './trading-toasts.tsx'
-import type { AccountEvent, AccountView, MarketId } from '../session/protocol.ts'
-import type { Palette } from './palette.ts'
-import type { ChartLine } from './trading-lines.ts'
+import type { AccountEvent } from '../session/protocol.ts'
 
 /**
  * Toasts for what the account did by itself; returns what the live region should say. What was
@@ -33,16 +32,11 @@ function tell(): string[] {
   return told.map((one) => one.said)
 }
 
-// The lines are worked out again only when the account, Market or increments change.
-let linesFor: { account: AccountView | null; market: MarketId; increment: string } | null = null
-let lines: ChartLine[] = []
-let coloursFor: Palette | null = null
-let colours: LineColours | null = null
-
 trading.view = {
   paint() {
     paintAccount()
     paintEstimate()
+    paintExitCard()
     // News that came before this chunk loaded.
     if (trading.news.length > 0) announce(tell())
   },
@@ -53,6 +47,11 @@ trading.view = {
     if ('cancelled' in result || (command.do === 'close' && 'filled' in result && result.filled))
       accountMoved()
     if (command.do === 'cancel') return
+    // Saved exits are announced politely, without their prices (ADR 0014, 0019).
+    if (command.do === 'exits') {
+      if ('set' in result && result.set) announce([describeExits(command)])
+      return
+    }
     const told = describeReply(command, result, incrementsFor(command.market))
     if (!told) return
     showToast(told)
@@ -60,22 +59,8 @@ trading.view = {
   },
   restarted: abandonPaper,
   tell,
-  lines(ctx, layout, market, increment, palette) {
-    const account = trading.account
-    if (
-      linesFor?.account !== account ||
-      linesFor.market !== market ||
-      linesFor.increment !== increment
-    ) {
-      linesFor = { account, market, increment }
-      lines = chartLines(account, market, incrementsFor(market))
-    }
-    if (palette !== coloursFor || !colours) {
-      coloursFor = palette
-      colours = readLineColours(document.documentElement, palette)
-    }
-    paintLines(ctx, layout, lines, increment, colours)
-  },
+  lines: paintExitLines,
+  exitPointer,
 }
 
 export { PhoneTradeBar }
@@ -91,6 +76,7 @@ export default function Trading() {
     <>
       {phone ? <TicketSheet /> : <TicketColumn />}
       <PositionsPanel />
+      <ExitCard phone={phone} />
       <Toasts />
     </>
   )

@@ -7,6 +7,7 @@ import {
   type TicketEstimate,
 } from '../session/protocol.ts'
 import { incrementsFor } from './account-panel.ts'
+import { basisOfEstimate, exitHint, type ExitUnit } from './exit-units.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import { formatMoney, parseMoney } from './money.ts'
 import { trading } from './trading-bridge.ts'
@@ -99,11 +100,40 @@ function write(element: Element, text: string): void {
   shown.set(element, text)
 }
 
+/** The ticket's Take-profit and Stop-loss as typed, and the unit they are typed in (ADR 0019). */
+export interface TypedExits {
+  takeProfit: string
+  stopLoss: string
+  unit: ExitUnit
+}
+
+let typedExits: TypedExits = { takeProfit: '', stopLoss: '', unit: 'price' }
+
+/** Called by the ticket when its exits or their unit change, so the hints under them follow. */
+export function setTicketExits(typed: TypedExits): void {
+  typedExits = typed
+  changed = true
+}
+
+/** Under each exit: the price and P&L (or %) it comes to at the estimated fill. */
+function exitHints(estimate: TicketEstimate | null, typed: TypedExits): Record<string, string> {
+  const basis = basisOfEstimate(estimate)
+  const steps = basis && estimate?.order?.filled ? incrementsFor(estimate.order.market) : null
+  return {
+    'tp-hint': exitHint(typed.takeProfit, typed.unit, basis, steps),
+    'sl-hint': exitHint(typed.stopLoss, typed.unit, basis, steps),
+  }
+}
+
 /** Each field's text for an estimate, '—' where there is nothing to show. */
-export function estimateFields(estimate: TicketEstimate | null): Record<string, string> {
+export function estimateFields(
+  estimate: TicketEstimate | null,
+  typed: TypedExits = typedExits,
+): Record<string, string> {
   const order = estimate?.order
   if (!order?.filled) {
     return {
+      ...exitHints(estimate, typed),
       hint: '',
       price: '—',
       slippage: '—',
@@ -120,6 +150,7 @@ export function estimateFields(estimate: TicketEstimate | null): Record<string, 
   const bps = order.best > 0 ? ((order.slippage * 10_000) / order.best).toFixed(2) : '0.00'
   const levels = order.levels === 1 ? '1 Level' : `${order.levels} Levels`
   return {
+    ...exitHints(estimate, typed),
     hint: steps
       ? `≈ ${formatUnitsTo(order.size, steps.size, 8)} ${baseOf(order.market)} · ${formatMoney(order.notional)}`
       : `≈ ${formatMoney(order.notional)}`,

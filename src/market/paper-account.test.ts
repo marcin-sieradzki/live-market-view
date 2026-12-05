@@ -96,12 +96,16 @@ describe('the Paper account', () => {
         // Mid 99.995 rounds to 100.00 on screen; P&L uses it exactly: 0.5 × −0.005.
         mid: 10000,
         margin: usd(50),
+        cost: usd(50),
+        fees: usd(0.025),
         unrealised: usd(-0.0025),
         liquidation: null,
         takeProfit: null,
         stopLoss: null,
         atTakeProfit: null,
         atStopLoss: null,
+        // 0.5 BTC: $50.025 with the fee to open, over the 99.95% a close keeps.
+        breakeven: 10011,
       },
     ])
     expect(value.unrealised).toBe(usd(-0.0025))
@@ -1169,5 +1173,69 @@ describe('the Paper account across Markets (seam 7, ADR 0018)', () => {
       time: 5,
     })
     expect(done).toMatchObject([{ reason: 'stop-loss', market: 'SOL-USD' }])
+  })
+})
+
+describe('Breakeven on the Paper account (ADR 0019)', () => {
+  let tradeId = 0
+  const tradeAt = (price: number): MarketEvent => ({
+    kind: 'trade',
+    seq: 0,
+    receivedAt: 0,
+    market: 'BTC-USD',
+    tradeId: ++tradeId,
+    price,
+    size: 1,
+    side: 'sell',
+    time: 0,
+  })
+  const order = (side: 'buy' | 'sell') => ({
+    market: 'BTC-USD' as const,
+    side,
+    size: { units: BTC },
+  })
+  const breakevenOf = (account: PaperAccount) =>
+    valueAccount(account, tight()).positions[0]!.breakeven
+
+  it('is above a long’s entry by both taker fees, on the first tick that loses nothing', () => {
+    const account = createPaperAccount()
+    placeMarketOrder(account, tight(), order('buy'))
+    // 1 BTC at 100.00 cost $0.05 to open. Closed at 100.10 it makes $0.10 less $0.05 and
+    // $0.05005: a loss of $0.00005. At 100.11 it makes $0.11 less $0.05 and $0.050055.
+    expect(breakevenOf(account)).toBe(10011)
+  })
+
+  it('is below a short’s entry by both taker fees', () => {
+    const account = createPaperAccount()
+    placeMarketOrder(account, tight(), order('sell'))
+    // 1 BTC sold at 99.99 cost $0.049995 to open. Bought back at 99.89 it keeps $0.10 less
+    // $0.049995 and $0.049945: $0.00006. At 99.90 it would lose.
+    expect(breakevenOf(account)).toBe(9989)
+  })
+
+  it('is nearer the entry when the Position opened as a maker', () => {
+    const account = createPaperAccount()
+    const state = tight()
+    placeLimitOrder(account, state, { ...order('buy'), price: 9999 }, 0)
+    applyMarketEvent(account, state, tradeAt(9998))
+    // 1 BTC at 99.99 cost 0.02%, $0.019998, to open; closing takes 0.05%. At 100.06 it loses
+    // $0.000028; at 100.07 it makes $0.07 less $0.019998 and $0.050035.
+    expect(breakevenOf(account)).toBe(10007)
+  })
+
+  it('closes a Position whose Stop-loss was moved to Breakeven at $0 net, to the cent', () => {
+    const account = createPaperAccount()
+    placeMarketOrder(account, tight(), order('buy'))
+    // The Market rises past Breakeven, so a Stop-loss there is below the Mid price.
+    const risen = bookOf([10020, 2 * BTC, 10011, 2 * BTC], [10021, 2 * BTC])
+    const stopLoss = valueAccount(account, risen).positions[0]!.breakeven
+    expect(setExits(account, risen, { market: 'BTC-USD', takeProfit: null, stopLoss })).toEqual({
+      set: true,
+    })
+    // It falls back: a Trade at Breakeven fires the Stop-loss, filled at 100.11 on the Book.
+    const fallen = bookOf([10011, 2 * BTC], [10012, 2 * BTC])
+    const [closed] = applyMarketEvent(account, fallen, tradeAt(10011))
+    expect(closed).toMatchObject({ reason: 'stop-loss', price: 10011, pnl: usd(0.009945) })
+    expect(account.balance).toBe(usd(10_000 + 0.009945))
   })
 })

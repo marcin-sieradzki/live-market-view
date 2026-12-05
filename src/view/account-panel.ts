@@ -10,6 +10,7 @@ import {
 } from '../session/protocol.ts'
 import { trading } from './trading-bridge.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
+import { pastBreakeven } from './exit-units.ts'
 import { formatMoney } from './money.ts'
 
 /**
@@ -279,6 +280,12 @@ export function paintAccount(): void {
           row,
           account.positions.find((p) => p.market === market),
         )
+    }
+    // "Stop-loss to breakeven" is offered once the Mid price is past Breakeven (ADR 0019).
+    for (const button of root.querySelectorAll<HTMLElement>('[data-breakeven]')) {
+      const position = account.positions.find((p) => p.market === button.dataset.breakeven)
+      const offered = position !== undefined && pastBreakeven(position)
+      if (button.hidden === offered) button.hidden = !offered
     }
     const rows = root.querySelectorAll<HTMLElement>('[data-order-slot]')
     rows.forEach((row, i) => paintOrder(row, account.orders[i]))

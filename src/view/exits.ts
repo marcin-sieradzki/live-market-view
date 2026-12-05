@@ -1,30 +1,27 @@
 import type { MarketId } from '../session/protocol.ts'
 import { incrementsFor } from './account-panel.ts'
-import { parsePrice } from './money.ts'
+import type { Exits } from './exit-drag.ts'
+import { readExit, type ExitBasis, type ExitUnit } from './exit-units.ts'
 
 export const PRICE_INPUT =
   'font-number h-[34px] w-full min-w-0 rounded-[9px] border-0 bg-raise px-2.5 text-[13px] text-fg shadow-[inset_0_0_0_1px_var(--hair)] placeholder:text-mut'
 
 /**
- * Typed Take-profit and Stop-loss prices as ticks, an empty field none (`null`), or why they
- * cannot be read. The worker judges them against the Mid price.
+ * Typed Take-profit and Stop-loss as prices in ticks, an empty field none (`null`), or why they
+ * cannot be read. Typed as a % or a P&L (ADR 0019), they are worked out from `basis`. The worker
+ * judges the prices against the Mid price.
  */
 export function exitsFrom(
   market: MarketId,
   takeProfit: string,
   stopLoss: string,
-): { takeProfit: number | null; stopLoss: number | null } | { reason: string } {
+  unit: ExitUnit = 'price',
+  basis: ExitBasis | null = null,
+): Exits | { reason: string } {
   const steps = incrementsFor(market)
-  const read = (text: string, name: string): number | null | string => {
-    if (text.trim() === '') return null
-    if (!steps) return 'The Market has not arrived yet.'
-    return (
-      parsePrice(text, steps.price) ?? `Type the ${name} as a price in steps of ${steps.price}.`
-    )
-  }
-  const tp = read(takeProfit, 'Take-profit')
-  if (typeof tp === 'string') return { reason: tp }
-  const sl = read(stopLoss, 'Stop-loss')
-  if (typeof sl === 'string') return { reason: sl }
+  const tp = readExit(takeProfit, unit, 'Take-profit', basis, steps)
+  if (tp !== null && typeof tp === 'object') return tp
+  const sl = readExit(stopLoss, unit, 'Stop-loss', basis, steps)
+  if (sl !== null && typeof sl === 'object') return sl
   return { takeProfit: tp, stopLoss: sl }
 }

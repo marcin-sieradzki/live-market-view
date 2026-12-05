@@ -82,6 +82,17 @@ export function describeNews(event: AccountEvent, steps: Increments | null): Tol
   }
 }
 
+/** What the live region says once a Position's exits were saved: which are set, never a price. */
+export function describeExits(command: PaperCommand & { do: 'exits' }): string {
+  const { market, takeProfit, stopLoss } = command
+  if (takeProfit === null && stopLoss === null)
+    return `${market} Take-profit and Stop-loss removed.`
+  if (takeProfit !== null && stopLoss !== null) return `${market} Take-profit and Stop-loss set.`
+  return takeProfit !== null
+    ? `${market} Take-profit set, no Stop-loss.`
+    : `${market} Stop-loss set, no Take-profit.`
+}
+
 /**
  * The worker's answer to a command from the ticket or the Positions tab, when it filled: an
  * Order or a close. Null for anything else (a refusal, a resting Order, a cancel, exits set),
