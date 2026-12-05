@@ -1,4 +1,5 @@
 import {
+  baseOf,
   MARKETS,
   type AccountView,
   type ClosedTrade,
@@ -27,7 +28,7 @@ let historyShown = new WeakMap<HTMLElement, AccountView['history']>()
 
 /** Each Market's increments as the worker sent them, for the ticket's messages too. */
 export function incrementsFor(market: MarketId): Increments | null {
-  return trading.markets?.[market].increments ?? null
+  return trading.markets?.[market]?.increments ?? null
 }
 
 /** Called by the React shell with an element holding `data-account` fields or Position rows. */
@@ -52,9 +53,6 @@ function sign(money: number): string {
   if (Math.round(money / 10_000) === 0) return 'flat'
   return money > 0 ? 'up' : 'down'
 }
-
-/** Each Market's base currency, as sizes are shown. */
-export const BASE: Record<MarketId, string> = { 'BTC-USD': 'BTC', 'ETH-USD': 'ETH' }
 
 /** Hundredths of a percent as "+1.25%"; `signed` puts + before a gain. */
 function percent(hundredths: number, signed = false): string {
@@ -142,7 +140,7 @@ function paintHistory(root: HTMLElement, history: AccountView['history']): void 
     setAttribute(part('side'), 'data-sign', trade.side === 'long' ? 'up' : 'down')
     write(
       part('size'),
-      steps ? `${formatUnitsTo(trade.size, steps.size, 5)} ${BASE[trade.market]}` : '—',
+      steps ? `${formatUnitsTo(trade.size, steps.size, 5)} ${baseOf(trade.market)}` : '—',
     )
     write(part('entry'), price(trade.entry))
     write(part('exit'), price(trade.exit))
@@ -166,7 +164,7 @@ function paintPosition(row: HTMLElement, position: PositionValue | undefined): v
   write(part('leverage'), `${position.leverage}x`)
   write(
     part('size'),
-    steps ? `${formatUnitsTo(position.size, steps.size, 5)} ${BASE[position.market]}` : '—',
+    steps ? `${formatUnitsTo(position.size, steps.size, 5)} ${baseOf(position.market)}` : '—',
   )
   write(part('entry'), price(position.entry))
   write(part('mid'), price(position.mid))
@@ -201,7 +199,7 @@ function paintOrder(row: HTMLElement, order: OrderValue | undefined): void {
   setAttribute(row, 'data-order-id', String(order.id))
   const steps = incrementsFor(order.market)
   const part = (name: string) => row.querySelector(`[data-part="${name}"]`)
-  const size = steps ? `${formatUnitsTo(order.size, steps.size, 5)} ${BASE[order.market]}` : '—'
+  const size = steps ? `${formatUnitsTo(order.size, steps.size, 5)} ${baseOf(order.market)}` : '—'
   const price = steps ? formatUnits(order.price, steps.price) : '—'
   write(part('market'), order.market)
   write(part('side'), order.side === 'buy' ? 'Buy' : 'Sell')

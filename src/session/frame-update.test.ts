@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { applyEvent, createMarketState, type MarketEvent } from '../market/market-state.ts'
+import {
+  applyEvent,
+  createMarketState,
+  marketOf,
+  removeMarket,
+  type MarketEvent,
+} from '../market/market-state.ts'
 import { createFrameUpdater, type Wanted } from './frame-update.ts'
 import {
   closePosition,
@@ -96,6 +102,8 @@ describe('the Frame update', () => {
       market: 'ETH-USD',
       increments: { price: '0.01', size: '0.00000001' },
     })
+    // ETH-USD streams: market state holds it, with the increments it was sent.
+    marketOf(state, 'ETH-USD')
     applyEvent(state, { kind: 'connection', receivedAt: 0, state: 'live' })
     expect(updater.take(state)).toEqual({
       connection: 'live',
@@ -306,6 +314,9 @@ describe('the Frame update, when the Books go Stale (ADR 0007)', () => {
   it('sends each Market\u2019s Stale flag when it changes, and the Gaps since the last Frame', () => {
     const state = createMarketState()
     const updater = createFrameUpdater()
+    applyEvent(state, book('BTC-USD', true, [10, 1], [11, 1]))
+    applyEvent(state, book('ETH-USD', true, [10, 1], [11, 1]))
+    updater.take(state)
     applyEvent(state, { kind: 'stale', receivedAt: 0, reason: 'gap' })
     expect(updater.take(state)).toEqual({
       gaps: 1,
@@ -440,5 +451,69 @@ describe('the Frame update, with the Paper account (ADR 0017)', () => {
     expect(closed?.history).toMatchObject([{ reason: 'manual', at: 7 }])
     expect(closed?.stats.trades).toBe(1)
     expect(updater.take(state, undefined, BOOK_TAB, valueAccount(account, state))).toBeNull()
+  })
+})
+
+describe('the Frame update, as Markets come and go (spec #33)', () => {
+  it('sends only the Markets the state holds', () => {
+    const state = createMarketState()
+    const updater = createFrameUpdater()
+    applyEvent(state, trade('ETH-USD', 100, 1))
+    expect(Object.keys(updater.take(state)?.markets ?? {})).toEqual(['ETH-USD'])
+  })
+
+  it('sends a Market that was removed and joined again from scratch, marked fresh', () => {
+    const state = createMarketState()
+    const updater = createFrameUpdater()
+    applyEvent(state, book('BTC-USD', true, [10, 1], [11, 1]))
+    applyEvent(state, trade('BTC-USD', 100, 1))
+    expect(updater.take(state)?.markets['BTC-USD']?.fresh).toBeUndefined()
+    removeMarket(state, 'BTC-USD')
+    expect(updater.take(state)).toBeNull()
+    applyEvent(state, book('BTC-USD', true, [10, 1], [11, 1]))
+    const change = updater.take(state)?.markets['BTC-USD']
+    expect(change?.fresh).toBe(true)
+    // The same Book as before is sent again whole, since the view dropped it.
+    expect(change?.book?.bids).toEqual([{ row: 0, price: 10, size: 1 }])
+    expect(change?.lastPrice).toBeUndefined()
+  })
+})
+
+describe('the Frame update’s ticker figures (seam 4, ADR 0018)', () => {
+  const ticker = (market: 'BTC-USD' | 'SOL-USD', price: number): MarketEvent => ({
+    kind: 'ticker',
+    seq: 0,
+    receivedAt: 0,
+    market,
+    price,
+    change: 12,
+    volume: 5,
+    bid: price - 1,
+    ask: price + 1,
+  })
+
+  it('arrive at most 4 times a second, each time the Markets whose figures changed', () => {
+    const live = createMarketState()
+    const updater = createFrameUpdater()
+    applyEvent(live, ticker('BTC-USD', 100))
+    applyEvent(live, ticker('SOL-USD', 200))
+    expect(Object.keys(updater.live(live, 1000).tickers ?? {})).toEqual(['BTC-USD', 'SOL-USD'])
+    applyEvent(live, ticker('SOL-USD', 201))
+    // Frames 16 ms apart: nothing until 250 ms have passed.
+    for (let t = 1016; t < 1250; t += 16) expect(updater.live(live, t).tickers).toBeUndefined()
+    expect(updater.live(live, 1250).tickers).toEqual({
+      'SOL-USD': { price: 201, change: 12, volume: 5, bid: 200, ask: 202, increments: null },
+    })
+    expect(updater.live(live, 1600).tickers).toBeUndefined()
+  })
+
+  it('carry the streamed Markets whenever they change', () => {
+    const live = createMarketState()
+    const updater = createFrameUpdater()
+    applyEvent(live, { kind: 'streams', receivedAt: 0, markets: ['BTC-USD'] })
+    expect(updater.live(live, 0).streamed).toEqual(['BTC-USD'])
+    expect(updater.live(live, 10).streamed).toBeUndefined()
+    applyEvent(live, { kind: 'streams', receivedAt: 0, markets: ['BTC-USD', 'SOL-USD'] })
+    expect(updater.live(live, 20).streamed).toEqual(['BTC-USD', 'SOL-USD'])
   })
 })

@@ -16,6 +16,15 @@ interface RawLevel {
   new_quantity: string
 }
 
+interface RawTicker {
+  product_id: string
+  price: string
+  volume_24_h: string
+  price_percent_chg_24_h: string
+  best_bid: string
+  best_ask: string
+}
+
 interface RawMessage {
   channel: string
   sequence_num: number
@@ -24,6 +33,7 @@ interface RawMessage {
     product_id?: string
     updates?: RawLevel[]
     trades?: RawTrade[]
+    tickers?: RawTicker[]
     heartbeat_counter?: number
   }[]
 }
@@ -116,6 +126,26 @@ export function readMessage(
         bids,
         asks,
       })
+    }
+  }
+  if (message.channel === 'ticker') {
+    for (const event of message.events) {
+      for (const ticker of event.tickers ?? []) {
+        if (!isMarketId(ticker.product_id)) continue
+        const market = ticker.product_id
+        const price = unitsOf(increments[market].price)
+        out.push({
+          kind: 'ticker',
+          seq,
+          receivedAt,
+          market,
+          price: price(ticker.price),
+          change: Math.round(Number(ticker.price_percent_chg_24_h) * 100) || 0,
+          volume: unitsOf(increments[market].size)(ticker.volume_24_h),
+          bid: price(ticker.best_bid),
+          ask: price(ticker.best_ask),
+        })
+      }
     }
   }
   if (message.channel === 'heartbeats') {

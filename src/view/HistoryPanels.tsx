@@ -9,6 +9,32 @@ export const SIGNED = 'data-[sign=up]:text-up data-[sign=down]:text-down'
 
 const ROWS = Array.from({ length: HISTORY_LENGTH }, (_, i) => i)
 
+/**
+ * A Paper account table's head: Market, then `columns`, then an unnamed column for the row's
+ * buttons when `actions` names it for screen readers.
+ */
+export function TableHead({ columns, actions }: { columns: readonly string[]; actions?: string }) {
+  return (
+    <thead>
+      <tr>
+        <th scope="col" className={cn(HEAD, 'text-left')}>
+          Market
+        </th>
+        {columns.map((column) => (
+          <th key={column} scope="col" className={HEAD}>
+            {column}
+          </th>
+        ))}
+        {actions && (
+          <th scope="col" className={HEAD}>
+            <span className="sr-only">{actions}</span>
+          </th>
+        )}
+      </tr>
+    </thead>
+  )
+}
+
 const COLUMNS = [
   'Side',
   'Size',
@@ -31,18 +57,7 @@ export function HistoryTable() {
         <caption className="caption-bottom px-3 py-2 text-left text-[11.5px] text-mut">
           The last {HISTORY_LENGTH} closed trades, newest first; the Stats count every one.
         </caption>
-        <thead>
-          <tr>
-            <th scope="col" className={cn(HEAD, 'text-left')}>
-              Market
-            </th>
-            {COLUMNS.map((column) => (
-              <th key={column} scope="col" className={HEAD}>
-                {column}
-              </th>
-            ))}
-          </tr>
-        </thead>
+        <TableHead columns={COLUMNS} />
         <tbody>
           {ROWS.map((i) => (
             <tr key={i} data-history-row hidden className="h-8 shadow-[inset_0_1px_0_var(--hair)]">

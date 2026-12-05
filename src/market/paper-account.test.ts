@@ -1066,3 +1066,108 @@ describe('the Stats (seam 7)', () => {
     expect(valueAccount(account, state).stats.maxDrawdown).toBe(55)
   })
 })
+
+describe('the Paper account across Markets (seam 7, ADR 0018)', () => {
+  /** BTC-USD at 99.99/100.00, SOL-USD at 120.00/120.02, XRP-USD at 2.0000/2.0002: own increments. */
+  function three(): MarketState {
+    const state = createMarketState()
+    const books: [MarketEvent & { kind: 'book' }, { price: string; size: string }][] = [
+      [
+        {
+          kind: 'book',
+          seq: 1,
+          receivedAt: 0,
+          market: 'BTC-USD',
+          snapshot: true,
+          bids: [9999, BTC],
+          asks: [10000, BTC],
+        },
+        { price: '0.01', size: '0.00000001' },
+      ],
+      [
+        {
+          kind: 'book',
+          seq: 2,
+          receivedAt: 0,
+          market: 'SOL-USD',
+          snapshot: true,
+          bids: [12000, 1e10],
+          asks: [12002, 1e10],
+        },
+        { price: '0.01', size: '0.00000001' },
+      ],
+      [
+        {
+          kind: 'book',
+          seq: 3,
+          receivedAt: 0,
+          market: 'XRP-USD',
+          snapshot: true,
+          bids: [20000, 1e10],
+          asks: [20002, 1e10],
+        },
+        { price: '0.0001', size: '0.000001' },
+      ],
+    ]
+    for (const [book, increments] of books) {
+      applyEvent(state, { kind: 'increments', receivedAt: 0, market: book.market, increments })
+      applyEvent(state, book)
+    }
+    return state
+  }
+
+  it('holds a Position in each of three Markets at once, each sized to its own increments', () => {
+    const account = createPaperAccount()
+    const state = three()
+    for (const market of ['BTC-USD', 'SOL-USD', 'XRP-USD'] as const) {
+      const result = placeMarketOrder(account, state, {
+        market,
+        side: 'buy',
+        size: { usd: usd(100) },
+      })
+      expect(result.filled).toBe(true)
+    }
+    const value = valueAccount(account, state)
+    expect(value.positions.map((p) => [p.market, p.size])).toEqual([
+      ['BTC-USD', BTC],
+      // $100 at 120.02 is 0.83319446… SOL, to its 0.00000001 increment.
+      ['SOL-USD', 83_319_446],
+      // $100 at 2.0002 is 49.995 XRP, to its 0.000001 increment.
+      ['XRP-USD', 49_995_000],
+    ])
+  })
+
+  it('sums equity and unrealised P&L over every Position', () => {
+    const account = createPaperAccount()
+    const state = three()
+    for (const market of ['BTC-USD', 'SOL-USD', 'XRP-USD'] as const)
+      placeMarketOrder(account, state, { market, side: 'buy', size: { usd: usd(100) } })
+    const value = valueAccount(account, state)
+    const unrealised = value.positions.reduce((sum, p) => sum + p.unrealised, 0)
+    const margins = value.positions.reduce((sum, p) => sum + p.margin, 0)
+    expect(value.positions.every((p) => p.unrealised < 0)).toBe(true)
+    expect(value.unrealised).toBe(unrealised)
+    expect(value.equity).toBe(value.balance + margins + unrealised)
+    // Three buys at the ask, valued at the Mid price: half a tick lost on each, and the fees.
+    expect(value.equity).toBeLessThan(usd(10_000))
+    expect(value.equity).toBeGreaterThan(usd(10_000 - 1))
+  })
+  it('closes a Stop-loss in a Market not on screen, and names that Market (seam 7)', () => {
+    const account = createPaperAccount()
+    const state = three()
+    placeMarketOrder(account, state, { market: 'SOL-USD', side: 'buy', size: { usd: usd(100) } })
+    setExits(account, state, { market: 'SOL-USD', takeProfit: null, stopLoss: 11_900 })
+    const done = applyMarketEvent(account, state, {
+      kind: 'trade',
+      seq: 9,
+      receivedAt: 5,
+      market: 'SOL-USD',
+      tradeId: 77,
+      price: 11_890,
+      size: 1,
+      side: 'sell',
+      time: 5,
+    })
+    expect(done).toMatchObject([{ reason: 'stop-loss', market: 'SOL-USD' }])
+  })
+})

@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { topLevels } from '../market/book.ts'
-import { applyEvent, createMarketState, MARKETS, type MarketEvent } from '../market/market-state.ts'
+import { applyEvent, createMarketState, type MarketEvent } from '../market/market-state.ts'
 import {
   createRecording,
+  marketsAt,
   playTo,
   record,
+  recordedMarkets,
   recordingBytes,
   recordingSpan,
   replayFrom,
 } from './recording.ts'
-import { events, realShaped, recordLive, seen, T0 } from './test-events.ts'
+import { events, realShaped, recordLive, seen, T0, TWO } from './test-events.ts'
 
 describe('Replay of a Recording', () => {
   it('gives the same Book, Trades and Candles as live for the same events', () => {
@@ -65,13 +67,13 @@ describe('Replay of a Recording', () => {
     const replay = replayFrom(recording, live, T0)
     playTo(replay, recording, gapAt - 1)
     expect(replay.state.connection).toBe('live')
-    expect(replay.state.markets['BTC-USD'].book.stale).toBe(false)
+    expect(replay.state.markets['BTC-USD']!.book.stale).toBe(false)
     playTo(replay, recording, gapAt)
     expect(replay.state.connection).toBe('stale')
-    expect(replay.state.markets['BTC-USD'].book.stale).toBe(true)
+    expect(replay.state.markets['BTC-USD']!.book.stale).toBe(true)
     expect(replay.state.gaps).toBe(1)
     const later = replayFrom(recording, live, T0 + 35_000).state
-    expect([later.connection, later.markets['ETH-USD'].book.stale, later.gaps]).toEqual([
+    expect([later.connection, later.markets['ETH-USD']!.book.stale, later.gaps]).toEqual([
       'stale',
       true,
       1,
@@ -118,7 +120,7 @@ describe('the Recording’s window', () => {
     const later: MarketEvent = { kind: 'heartbeat', seq: 2, receivedAt: T0 + 10_000, counter: 1 }
     record(recording, later, live)
     const replay = replayFrom(recording, live, T0 + 10_000)
-    const kept = topLevels(replay.state.markets['BTC-USD'].book.bids, 2000)
+    const kept = topLevels(replay.state.markets['BTC-USD']!.book.bids, 2000)
     expect(kept).toHaveLength(1000)
     expect(kept[0]).toEqual({ price: 99_999, size: 1 })
     expect(kept.at(-1)).toEqual({ price: 99_000, size: 1000 })
@@ -134,7 +136,7 @@ describe('the Recording’s window', () => {
       bids.push(5_000_000 - i, i)
       asks.push(5_000_000 + i, i)
     }
-    for (const market of MARKETS) {
+    for (const market of TWO) {
       const e: MarketEvent = {
         kind: 'book',
         seq,
@@ -157,7 +159,7 @@ describe('the Recording’s window', () => {
           kind: 'book',
           seq,
           receivedAt: T0 + s * 1000 + m * 27,
-          market: MARKETS[m % 2]!,
+          market: TWO[m % 2]!,
           snapshot: false,
           bids: pairs,
           asks: [],
@@ -172,7 +174,7 @@ describe('the Recording’s window', () => {
           kind: 'trade',
           seq,
           receivedAt: at,
-          market: MARKETS[t % 2]!,
+          market: TWO[t % 2]!,
           tradeId: seq,
           price: 5_000_000,
           size: 7_000,
@@ -196,5 +198,113 @@ describe('Replay of real-sized Book data', () => {
       playTo(replay, recording, end)
       expect(seen(replay.state)).toEqual(seen(live))
     }
+  })
+})
+
+describe('a Recording whose Markets come and go (spec #33)', () => {
+  /** BTC-USD from the start; ETH-USD only from `joinsAt`, as a Market opened later would. */
+  const joining = (joinsAt: number) =>
+    [...events(40)].filter(
+      (e) => !('market' in e) || e.market === 'BTC-USD' || e.receivedAt >= joinsAt,
+    )
+
+  it('replays a Market that joined after the window began as live showed it, from any Playhead', () => {
+    const joinsAt = T0 + 15_000
+    const source = joining(joinsAt)
+    // The Market joins with a snapshot of its Book, as the Feed sends one first.
+    const at = source.findIndex((e) => e.receivedAt >= joinsAt)
+    source.splice(at, 0, {
+      kind: 'book',
+      seq: 0,
+      receivedAt: joinsAt,
+      market: 'ETH-USD',
+      snapshot: true,
+      bids: [159_600, 10],
+      asks: [159_700, 20],
+    })
+    const { live, recording } = recordLive(source)
+    const { start, end } = recordingSpan(recording)!
+    for (const playhead of [start + 5_000, joinsAt - 1, joinsAt, start + 27_000, end]) {
+      const reference = createMarketState()
+      for (const event of source) if (event.receivedAt <= playhead) applyEvent(reference, event)
+      expect(seen(replayFrom(recording, live, playhead).state)).toEqual(seen(reference))
+    }
+    const before = replayFrom(recording, live, joinsAt - 1).state
+    expect(before.markets['ETH-USD']).toBeUndefined()
+  })
+
+  /** BTC-USD throughout; SOL-USD streamed from 12 s to 31 s, as a tab opened and closed. */
+  function comingAndGoing(): MarketEvent[] {
+    const source: MarketEvent[] = [
+      { kind: 'streams', receivedAt: T0, markets: ['BTC-USD'] },
+      ...[...events(40)].filter((e) => !('market' in e) || e.market === 'BTC-USD'),
+    ]
+    const insert = (event: MarketEvent) => {
+      const at = source.findIndex((e) => e.receivedAt > event.receivedAt)
+      source.splice(at < 0 ? source.length : at, 0, event)
+    }
+    insert({ kind: 'streams', receivedAt: T0 + 12_000, markets: ['BTC-USD', 'SOL-USD'] })
+    insert({
+      kind: 'book',
+      seq: 1,
+      receivedAt: T0 + 12_000,
+      market: 'SOL-USD',
+      snapshot: true,
+      bids: [14_000, 50],
+      asks: [14_001, 70],
+    })
+    for (let k = 1; k <= 18; k += 1) {
+      insert({
+        kind: 'trade',
+        seq: 1 + k,
+        receivedAt: T0 + 12_000 + k * 1000,
+        market: 'SOL-USD',
+        tradeId: 900 + k,
+        price: 14_000 + k,
+        size: 3,
+        side: 'buy',
+        time: T0 + 12_000 + k * 1000 - 30,
+      })
+    }
+    insert({ kind: 'streams', receivedAt: T0 + 31_000, markets: ['BTC-USD'] })
+    return source
+  }
+
+  it('says which Markets the Recording holds at each Playhead, also when seeking', () => {
+    const { live, recording } = recordLive(comingAndGoing())
+    const { start, end } = recordingSpan(recording)!
+    expect(marketsAt(replayFrom(recording, live, start + 5_000).state)).toEqual(['BTC-USD'])
+    expect(marketsAt(replayFrom(recording, live, T0 + 20_000).state)).toEqual([
+      'BTC-USD',
+      'SOL-USD',
+    ])
+    expect(marketsAt(replayFrom(recording, live, end).state)).toEqual(['BTC-USD'])
+    // Played rather than sought, the set changes as it did live.
+    const played = replayFrom(recording, live, start)
+    playTo(played, recording, T0 + 12_000)
+    expect(marketsAt(played.state)).toEqual(['BTC-USD', 'SOL-USD'])
+    playTo(played, recording, T0 + 31_000)
+    expect(marketsAt(played.state)).toEqual(['BTC-USD'])
+  })
+
+  it('seeks each Market to the Playhead: a Market streamed for a while replays as live had it', () => {
+    const source = comingAndGoing()
+    const { live, recording } = recordLive(source)
+    for (const playhead of [T0 + 11_999, T0 + 12_000, T0 + 21_500, T0 + 35_000]) {
+      const reference = createMarketState()
+      for (const event of source) if (event.receivedAt <= playhead) applyEvent(reference, event)
+      expect(seen(replayFrom(recording, live, playhead).state)).toEqual(seen(reference))
+    }
+  })
+
+  it('lists every Market it recorded, in the order Markets are offered', () => {
+    const { recording } = recordLive(comingAndGoing())
+    expect(recordedMarkets(recording)).toEqual(['BTC-USD', 'SOL-USD'])
+  })
+
+  it('counts the Markets it holds when it recorded no streamed set, as older Recordings did', () => {
+    const { live, recording } = recordLive(events(15))
+    expect(marketsAt(replayFrom(recording, live, T0 + 5_000).state)).toEqual(['BTC-USD', 'ETH-USD'])
+    expect(recordedMarkets(recording)).toEqual(['BTC-USD', 'ETH-USD'])
   })
 })

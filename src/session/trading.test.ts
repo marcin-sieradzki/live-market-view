@@ -496,6 +496,38 @@ describe('catching up the time the tab was closed (ADR 0017)', () => {
     expect(storage.saved).toMatchObject({ savedAt: SAVED + 2 * MINUTE })
   })
 
+  it('catches up every Held Market: a Position in one, a resting Order in another (ADR 0018)', async () => {
+    const { asked, candles } = exchange(9400)
+    const order = {
+      id: 1,
+      market: 'ADA-USD',
+      side: 'buy',
+      size: 1000,
+      price: 50,
+      leverage: 1,
+      reserved: usd(0.5),
+      placedAt: SAVED - MINUTE,
+      takeProfit: null,
+      stopLoss: null,
+    }
+    const sol = { ...saved.account.positions['BTC-USD'], stopLoss: 9000 }
+    const desk = await createPaperDesk({
+      storage: memoryStorage({
+        ...saved,
+        account: {
+          ...saved.account,
+          positions: { ...saved.account.positions, 'SOL-USD': sol },
+          orders: [order],
+          nextOrderId: 2,
+        },
+      }),
+      now: () => SAVED + 10 * MINUTE,
+      candles,
+    })
+    expect(asked.map(([market]) => market).sort()).toEqual(['ADA-USD', 'BTC-USD', 'SOL-USD'])
+    expect(desk.caughtUp).toMatchObject([{ reason: 'stop-loss', market: 'BTC-USD' }])
+  })
+
   it('asks for no Candles when nothing is open', async () => {
     const { asked, candles } = exchange(9400)
     await createPaperDesk({

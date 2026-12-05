@@ -13,6 +13,7 @@ import {
 } from '@ui-sdk/react/slider'
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import {
+  baseOf,
   MAX_LEVERAGE,
   MIN_ORDER,
   type OrderResult,
@@ -20,11 +21,12 @@ import {
   type OrderValue,
   type Ticket as TicketInputs,
 } from '../session/protocol.ts'
-import { attachAccount, BASE, incrementsFor } from './account-panel.ts'
+import { attachAccount, incrementsFor } from './account-panel.ts'
 import { cn } from './cn.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import { exitsFrom, PRICE_INPUT } from './exits.ts'
 import { formatMoney, parsePrice } from './money.ts'
+import { attachTicker } from './tickers.ts'
 import { resetPaper, sendPaper, sendTicket } from './paper-commands.ts'
 import {
   attachEstimate,
@@ -116,7 +118,7 @@ function describe(result: OrderResult): { text: string; kind: 'done' | 'block' }
   const price = formatUnits(result.price, steps.price)
   const levels = result.levels === 1 ? '1 Level' : `${result.levels} Levels`
   const pnl = result.pnl === undefined ? '' : `, P&L ${formatMoney(result.pnl, true)}`
-  let text = `${verb} ${size} ${BASE[result.market]} at ${price} across ${levels}${pnl}, fee ${formatMoney(result.fee)}.`
+  let text = `${verb} ${size} ${baseOf(result.market)} at ${price} across ${levels}${pnl}, fee ${formatMoney(result.fee)}.`
   if (result.resting) text += ` The other ${restingText(result.resting)} rests in Orders.`
   if (result.unrested) text += ` ${result.unrested}`
   return { text, kind: 'done' }
@@ -127,7 +129,7 @@ function restingText(order: OrderValue): string {
   const steps = incrementsFor(order.market)
   if (!steps) return 'Order'
   const size = formatUnitsTo(order.size, steps.size, 5)
-  return `${size} ${BASE[order.market]} at ${formatUnits(order.price, steps.price)}`
+  return `${size} ${baseOf(order.market)} at ${formatUnits(order.price, steps.price)}`
 }
 
 const MINI =
@@ -236,7 +238,7 @@ function Ticket() {
     setSaid({ ...next, at: movedCount() })
   const [placing, setPlacing] = useState(false)
   const [leverage, setLeverage] = useState(1)
-  const base = BASE[market]
+  const base = baseOf(market)
   const sizeId = useId()
   const priceId = useId()
   const exitsId = useId()
@@ -330,6 +332,16 @@ function Ticket() {
           {off}
         </p>
       )}
+      <p
+        ref={attachTicker}
+        data-ticker={market}
+        className="m-0 flex items-baseline justify-between gap-2 text-[12px] text-mut"
+      >
+        <span className="font-number text-[13px] font-semibold text-fg">{market}</span>
+        <span>
+          Mid <span data-ticker-part="mid" className="font-number text-fg tabular-nums" />
+        </span>
+      </p>
       <fieldset
         disabled={off !== null}
         className="m-0 flex min-w-0 flex-col gap-2.5 border-0 p-0 disabled:opacity-50"

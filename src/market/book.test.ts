@@ -30,7 +30,7 @@ describe('the Book', () => {
   it('is built from a level2 snapshot: best bid and best ask, each side best first', () => {
     const state = createMarketState()
     for (const event of saved[0]!) applyEvent(state, event)
-    const btc = state.markets['BTC-USD'].book
+    const btc = state.markets['BTC-USD']!.book
     expect(bestBid(btc)).toEqual({ price: 5696243, size: 6255087 })
     expect(bestAsk(btc)).toEqual({ price: 5696244, size: 2000000 })
     expect(topLevels(btc.bids, 16)).toEqual([
@@ -41,13 +41,13 @@ describe('the Book', () => {
       { price: 5696244, size: 2000000 },
       { price: 5696304, size: 17853 },
     ])
-    expect(bestBid(state.markets['ETH-USD'].book)).toBeNull()
+    expect(state.markets['ETH-USD']).toBeUndefined()
   })
 
   it('sorts a snapshot that arrives out of order', () => {
     const state = createMarketState()
     applyEvent(state, book('ETH-USD', true, [100, 1, 300, 3, 200, 2], [500, 5, 400, 4, 600, 6]))
-    const eth = state.markets['ETH-USD'].book
+    const eth = state.markets['ETH-USD']!.book
     expect(topLevels(eth.bids, 3).map((l) => l.price)).toEqual([300, 200, 100])
     expect(topLevels(eth.asks, 3).map((l) => l.price)).toEqual([400, 500, 600])
   })
@@ -56,7 +56,7 @@ describe('the Book', () => {
     const state = createMarketState()
     for (const event of [...saved[0]!, ...saved[1]!]) applyEvent(state, event)
     // The saved update adds bids at 56965.41 and 56964.99, above the snapshot's 56962.43.
-    expect(topLevels(state.markets['BTC-USD'].book.bids, 3)).toEqual([
+    expect(topLevels(state.markets['BTC-USD']!.book.bids, 3)).toEqual([
       { price: 5696541, size: 17853 },
       { price: 5696499, size: 17853 },
       { price: 5696243, size: 6255087 },
@@ -67,7 +67,7 @@ describe('the Book', () => {
     const state = createMarketState()
     applyEvent(state, book('BTC-USD', true, [100, 1, 90, 1], [110, 1, 120, 1]))
     applyEvent(state, book('BTC-USD', false, [95, 7, 100, 4], [115, 2, 130, 3]))
-    const btc = state.markets['BTC-USD'].book
+    const btc = state.markets['BTC-USD']!.book
     expect(topLevels(btc.bids, 16)).toEqual([
       { price: 100, size: 4 },
       { price: 95, size: 7 },
@@ -85,7 +85,7 @@ describe('the Book', () => {
     const state = createMarketState()
     applyEvent(state, book('BTC-USD', true, [100, 1, 90, 1], [110, 1, 120, 1]))
     applyEvent(state, book('BTC-USD', false, [100, 0, 80, 0], [110, 0]))
-    const btc = state.markets['BTC-USD'].book
+    const btc = state.markets['BTC-USD']!.book
     expect(topLevels(btc.bids, 16)).toEqual([{ price: 90, size: 1 }])
     expect(bestAsk(btc)).toEqual({ price: 120, size: 1 })
   })
@@ -94,7 +94,7 @@ describe('the Book', () => {
     const state = createMarketState()
     applyEvent(state, book('BTC-USD', true, [100, 1, 90, 1], [110, 1]))
     applyEvent(state, book('BTC-USD', true, [200, 2], [210, 2, 220, 0]))
-    const btc = state.markets['BTC-USD'].book
+    const btc = state.markets['BTC-USD']!.book
     expect(topLevels(btc.bids, 16)).toEqual([{ price: 200, size: 2 }])
     expect(topLevels(btc.asks, 16)).toEqual([{ price: 210, size: 2 }])
   })
@@ -102,7 +102,7 @@ describe('the Book', () => {
   it('keeps the sequence number of the last Book event, for the Gap check to come (ADR 0007)', () => {
     const state = createMarketState()
     for (const event of [...saved[0]!, ...saved[1]!]) applyEvent(state, event)
-    expect(state.markets['BTC-USD'].book.seq).toBe(2)
+    expect(state.markets['BTC-USD']!.book.seq).toBe(2)
   })
 
   it('stays sorted through many updates around the touch', () => {
@@ -117,7 +117,7 @@ describe('the Book', () => {
     for (let i = 0; i < 10; i += 1) cleared.push(10000 - i, 0)
     applyEvent(state, book('ETH-USD', false, cleared))
     applyEvent(state, book('ETH-USD', false, [9992, 5, 9994, 5, 9996, 5, 9998, 5, 10000, 5]))
-    expect(topLevels(state.markets['ETH-USD'].book.bids, 7).map((l) => l.price)).toEqual([
+    expect(topLevels(state.markets['ETH-USD']!.book.bids, 7).map((l) => l.price)).toEqual([
       10000, 9998, 9996, 9994, 9992, 9990, 9989,
     ])
   })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { MarketEvent } from '../market/market-state.ts'
+import type { MarketEvent, MarketId } from '../market/market-state.ts'
 import { decodeRecording } from './recording-file.ts'
 import { createSession, type PaperDesk } from './session.ts'
 import { createPaperDesk } from './trading.ts'
@@ -29,12 +29,12 @@ describe('the Session’s stats in the Frame update', () => {
 
 const T0 = 1_796_280_480_000
 
-function tradeAt(receivedAt: number, price: number): MarketEvent {
+function tradeAt(receivedAt: number, price: number, market: MarketId = 'BTC-USD'): MarketEvent {
   return {
     kind: 'trade',
     seq: receivedAt,
     receivedAt,
-    market: 'BTC-USD',
+    market,
     tradeId: receivedAt,
     price,
     size: 1,
@@ -71,6 +71,7 @@ describe('Replay through the Session', () => {
       start: T0,
       end: T0 + 60_000,
       playhead: T0,
+      markets: ['BTC-USD'],
     })
     expect(update?.markets['BTC-USD']?.lastPrice).toBe(1000)
   })
@@ -159,6 +160,60 @@ describe('Replay through the Session', () => {
   })
 })
 
+describe('Replay across Markets (ADR 0018)', () => {
+  /** BTC-USD throughout; SOL-USD streamed from 20 s on, as a tab opened then. */
+  function sessionWithSol() {
+    let now = T0
+    const session = createSession({ now: () => now })
+    session.receive({ kind: 'streams', receivedAt: T0, markets: ['BTC-USD'] })
+    for (let s = 0; s <= 60; s += 1) {
+      if (s === 20)
+        session.receive({
+          kind: 'streams',
+          receivedAt: T0 + s * 1000,
+          markets: ['BTC-USD', 'SOL-USD'],
+        })
+      session.receive(tradeAt(T0 + s * 1000, 1000 + s))
+      if (s >= 20) session.receive(tradeAt(T0 + s * 1000 + 1, 50 + s, 'SOL-USD'))
+    }
+    now = T0 + 60_000
+    session.takeFrameUpdate()
+    return session
+  }
+
+  it('reports the Markets the Recording holds at the Playhead, and none while live', () => {
+    const session = sessionWithSol()
+    expect(session.takeFrameUpdate()?.clock?.markets).toBeUndefined()
+    session.command({ do: 'enter' })
+    session.command({ do: 'pause' })
+    session.command({ do: 'seek', playhead: T0 + 10_000 })
+    expect(session.takeFrameUpdate()?.clock?.markets).toEqual(['BTC-USD'])
+    session.command({ do: 'seek', playhead: T0 + 30_000 })
+    expect(session.takeFrameUpdate()?.clock?.markets).toEqual(['BTC-USD', 'SOL-USD'])
+  })
+
+  it('keeps the Playhead when the Market shown changes', () => {
+    const session = sessionWithSol()
+    session.command({ do: 'enter' })
+    session.command({ do: 'pause' })
+    session.command({ do: 'seek', playhead: T0 + 30_500 })
+    const sought = session.takeFrameUpdate({ market: 'BTC-USD', panel: 'trades' })
+    expect(sought?.markets['SOL-USD']?.lastPrice).toBe(80)
+    const update = session.takeFrameUpdate({ market: 'SOL-USD', panel: 'depth' })
+    expect(update?.clock).toBeUndefined()
+    expect(update?.reset).toBeUndefined()
+    expect(update?.markets['SOL-USD']?.depth).toBeDefined()
+    expect(session.takeFrameUpdate({ market: 'SOL-USD', panel: 'depth' })?.clock).toBeUndefined()
+  })
+
+  it('names a loaded file’s Markets until Back to live', async () => {
+    const saved = await decodeRecording(await sessionWithSol().exportRecording())
+    const session = createSession({ now: () => T0 + 7_200_000 })
+    session.load(saved, 'sol.lmvr')
+    expect(session.takeFrameUpdate()?.clock?.recorded).toEqual(['BTC-USD', 'SOL-USD'])
+  })
+})
+
 describe('a Recording file in the Session', () => {
   it('exports the Recording, and loading it replays that file from its start', async () => {
     const { session: recorded } = sessionWithTrades(60)
@@ -174,11 +229,13 @@ describe('a Recording file in the Session', () => {
     expect(update?.clock).toEqual({
       source: 'replay',
       file: 'btc.lmvr',
+      recorded: ['BTC-USD'],
       playing: true,
       speed: 5,
       start: T0,
       end: T0 + 60_000,
       playhead: T0,
+      markets: ['BTC-USD'],
     })
     expect(update?.markets['BTC-USD']?.lastPrice).toBe(1000)
     now += 2_000
@@ -213,6 +270,7 @@ describe('a Recording file in the Session', () => {
     const update = session.takeFrameUpdate()
     expect(update?.clock).toMatchObject({ source: 'live', end: now, playhead: now })
     expect(update?.clock?.file).toBeUndefined()
+    expect(update?.clock?.recorded).toBeUndefined()
     expect(update?.markets['BTC-USD']?.lastPrice).toBe(4242)
   })
 })
@@ -249,6 +307,29 @@ describe('the Paper account in the Session', () => {
     expect(session.takeFrameUpdate()?.account?.positions[0]?.liquidation).toBe(9045)
     session.receive(book(2, 9040, 9041))
     expect(session.takeFrameUpdate()?.account?.positions).toEqual([])
+  })
+
+  it('names as Held the Markets with a Position or a resting Order (ADR 0018)', async () => {
+    const session = createSession({ now: () => T0 })
+    session.attachPaper(await createPaperDesk({ storage: null }))
+    session.receive(increments)
+    session.receive(book(1, 9999, 10000))
+    session.takeFrameUpdate()
+    expect(session.held()).toEqual([])
+    session.trade({ do: 'order', market: 'BTC-USD', side: 'buy', size: { usd: 100_000_000 } })
+    session.trade({
+      do: 'limit',
+      market: 'BTC-USD',
+      side: 'buy',
+      size: { usd: 100_000_000 },
+      price: 9000,
+    })
+    session.takeFrameUpdate()
+    expect(session.held()).toEqual(['BTC-USD'])
+    session.trade({ do: 'close', market: 'BTC-USD' })
+    session.takeFrameUpdate()
+    // The resting Order still holds it.
+    expect(session.held()).toEqual(['BTC-USD'])
   })
 
   it('applies the Trades that arrive while the Paper account loads, in order, once it attaches', () => {

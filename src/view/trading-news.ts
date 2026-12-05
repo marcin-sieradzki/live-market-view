@@ -1,13 +1,13 @@
-import type {
-  AccountEvent,
-  FilledResult,
-  Increments,
-  MarketId,
-  News,
-  PaperCommand,
-  PaperResult,
+import {
+  baseOf,
+  type AccountEvent,
+  type FilledResult,
+  type Increments,
+  type MarketId,
+  type News,
+  type PaperCommand,
+  type PaperResult,
 } from '../session/protocol.ts'
-import { BASE } from './account-panel.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import { formatMoney } from './money.ts'
 
@@ -19,9 +19,11 @@ export interface Told {
   tone: 'up' | 'down' | 'warn'
   /**
    * The polite announcement (an addition to ADR 0014): what happened and the money it made or
-   * lost, never a price.
+   * lost, never a price. It names the Market, which may not be the one on screen (ADR 0018).
    */
   said: string
+  /** The Market it happened in, for the toast's Show action (ADR 0018). */
+  market?: MarketId
 }
 
 const TITLE = {
@@ -35,7 +37,7 @@ const TONE = { 'take-profit': 'up', 'stop-loss': 'down', liquidation: 'warn' } a
 const lower = (text: string) => text[0]!.toLowerCase() + text.slice(1)
 
 const sizeText = (units: number, market: MarketId, steps: Increments) =>
-  `${formatUnitsTo(units, steps.size, 5)} ${BASE[market]}`
+  `${formatUnitsTo(units, steps.size, 5)} ${baseOf(market)}`
 
 /** "Bought 0.01 BTC" and, with increments, " at 96,890.00". */
 function fillText(fill: FilledResult, steps: Increments | null): { did: string; at: string } {
@@ -56,7 +58,8 @@ export function describeNews(event: AccountEvent, steps: Increments | null): Tol
       title: 'Limit Order filled',
       body: `${did}${at}${pnl}, fee ${formatMoney(event.fee)}`,
       tone: event.side === 'buy' ? 'up' : 'down',
-      said: `Limit Order filled: ${lower(did)}${pnl}.`,
+      said: `Limit Order filled on ${event.market}: ${lower(did)}${pnl}.`,
+      market: event.market,
     }
   }
   const title = TITLE[event.reason]
@@ -75,6 +78,7 @@ export function describeNews(event: AccountEvent, steps: Increments | null): Tol
     body: `${what}, P&L ${pnl}, fee ${formatMoney(event.fee)}`,
     tone: TONE[event.reason],
     said: `${title}: ${event.market} ${event.side} closed, ${outcome}.`,
+    market: event.market,
   }
 }
 

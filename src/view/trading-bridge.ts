@@ -37,9 +37,11 @@ export const trading = {
   account: null as AccountView | null,
   /** What the ticket's typed Order would get on the live Book, as the worker last sent it. */
   estimate: null as TicketEstimate | null,
-  markets: null as Record<MarketId, { increments: Increments | null }> | null,
+  markets: null as Partial<Record<MarketId, { increments: Increments | null }>> | null,
   /** What the account did by itself, from Frame updates, until the trading chunk tells it. */
   news: [] as News[],
   post: null as ((message: ToWorker) => void) | null,
+  /** The Market picker's hand for each Market's 1-hour closes as they come (ADR 0018). */
+  sparkline: null as ((market: MarketId, closes: number[]) => void) | null,
   view: null as TradingView | null,
 }

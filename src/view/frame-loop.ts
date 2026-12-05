@@ -39,6 +39,7 @@ import {
 } from './status-bar.ts'
 import { describeMarket, paintTopBar, topBarFading } from './top-bar.ts'
 import { applyTrades, clearTrades, paintTrades, resetTrades } from './trades-table.ts'
+import { applyTickers, paintTickers } from './tickers.ts'
 import { useUi } from './ui-store.ts'
 
 interface Painted {
@@ -103,8 +104,8 @@ export function startFrameLoop(
   recordingUrl?: string,
 ) {
   const markets = {} as Record<MarketId, Painted>
-  const forget = () => {
-    for (const market of MARKETS) {
+  const forget = (only?: MarketId) => {
+    for (const market of only ? [only] : MARKETS) {
       markets[market] = {
         increments: null,
         lastPrice: null,
@@ -154,6 +155,7 @@ export function startFrameLoop(
       before.playing !== next.playing ||
       before.speed !== next.speed
     replayClock.publish(next, performance.now(), changed)
+    useUi.getState().setReplayMarkets(next.markets ?? null, next.recorded ?? null)
     // The Session goes back to live by itself when the Playhead reaches now.
     if (before?.source !== next.source && useUi.getState().replaying !== replaying) {
       useUi.getState().setReplay({ replaying })
@@ -170,6 +172,7 @@ export function startFrameLoop(
       chart.clear()
     }
     if (update.clock) showClock(update.clock, update.reset === true)
+    applyTickers(update)
     const said: string[] = []
     if (update.gaps && !update.reset) {
       said.push('Gap in the feed: the order book is stale until it is rebuilt.')
@@ -190,6 +193,14 @@ export function startFrameLoop(
     for (const market of MARKETS) {
       const change = update.markets[market]
       if (!change) continue
+      // The Market joined the worker's state again: what was kept of it is dropped.
+      if (change.fresh) {
+        forget(market)
+        clearBookRows(market)
+        clearTrades(market)
+        chart.clear(market)
+        applyDepth(market, { bids: [], asks: [] })
+      }
       const painted = markets[market]
       if (change.stale !== undefined) painted.stale = change.stale
       // The new worker may have rebuilt the Book before the first pull: rows mean a snapshot.
@@ -245,6 +256,7 @@ export function startFrameLoop(
     const data = message.data
     if (data.type === 'recording') return saveRecording(data.bytes)
     if (data.type === 'paper') return trading.view?.reply(data.id, data.result)
+    if (data.type === 'sparkline') return trading.sparkline?.(data.market, data.closes)
     if (data.type === 'loaded') {
       const { setReplay, setFileError } = useUi.getState()
       if (data.error) {
@@ -314,6 +326,7 @@ export function startFrameLoop(
       faults: restarted ? {} : faults,
       // Stress mode plays the file itself rather than replaying it.
       recording: feed === 'stress' ? recordingUrl : undefined,
+      tabs: useUi.getState().tabs,
     }
     worker.postMessage(start)
     pulling = false
@@ -368,12 +381,21 @@ export function startFrameLoop(
     }, wait)
   }
   spawn(false)
+  // The open tabs decide what streams (ADR 0018); the worker hears of every change.
+  useUi.subscribe((state, before) => {
+    if (state.tabs !== before.tabs)
+      worker.postMessage({ type: 'tabs', tabs: state.tabs } satisfies ToWorker)
+  })
 
-  // P reads the selected Market's one-line summary (ADR 0014).
+  // P reads the selected Market's one-line summary (ADR 0014); / opens the Market picker.
   const onKey = (event: KeyboardEvent) => {
-    if (event.key !== 'p' && event.key !== 'P') return
     if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return
     if (typing(event.target)) return
+    if (event.key === '/') {
+      event.preventDefault()
+      return useUi.getState().setPicking(true)
+    }
+    if (event.key !== 'p' && event.key !== 'P') return
     const market = useUi.getState().market
     const { increments, lastPrice, stats } = markets[market]
     announce([describeMarket(market, increments, lastPrice, stats, bestPrices(market), connection)])
@@ -433,6 +455,7 @@ export function startFrameLoop(
       dirty = false
       domChanged = false
     }
+    paintTickers()
     // The Paper account is valued against live whatever the view shows (ADR 0017).
     trading.view?.paint()
     // The trading UI loads after the first live Frame has painted (ADR 0017).

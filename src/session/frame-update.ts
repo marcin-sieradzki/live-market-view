@@ -6,14 +6,16 @@ import {
 } from '../market/candle-series.ts'
 import {
   INTERVALS,
-  MARKETS,
+  marketsIn,
   type Candle,
   type ConnectionState,
   type Interval,
   type Increments,
+  type MarketData,
   type MarketId,
   type MarketState,
   type SessionStats,
+  type Ticker,
   type Trade,
   depthOf,
   type Depth,
@@ -77,6 +79,11 @@ export interface BookChange {
 }
 
 export interface MarketChange {
+  /**
+   * The Market is new to this state, or joined it again after it was removed: the view drops what
+   * it kept of it before applying this change, which carries it from scratch.
+   */
+  fresh?: true
   increments?: Increments
   lastPrice?: number
   /** Sent whenever a Trade changed them. */
@@ -117,10 +124,24 @@ export interface SessionClock {
   end: number
   /** The moment shown: `end` while live. */
   playhead: number
+  /** In Replay, the Markets the Recording holds at the Playhead; the others' tabs are disabled. */
+  markets?: MarketId[]
+  /** The Markets a loaded file holds, shown as the tabs until Back to live (ADR 0018). */
+  recorded?: MarketId[]
 }
+
+/** A Market's ticker figures as the view gets them, with the increments to read its prices. */
+export type TickerView = Ticker & { increments: Increments | null }
+
+/** Ticker figures reach the view at most this often, like other values ui-sdk shows (ADR 0015). */
+export const TICKER_EVERY_MS = 250
 
 /** What changed since the last Frame update; the worker sends this and nothing else (ADR 0010). */
 export interface FrameUpdate {
+  /** Live ticker figures of the Markets whose figures changed, at most 4 times a second. */
+  tickers?: Partial<Record<MarketId, TickerView>>
+  /** The Markets whose Book and Trades stream live, when they changed (ADR 0018). */
+  streamed?: MarketId[]
   connection?: ConnectionState
   /** Gaps in the Feed since the last Frame update, when there were any. */
   gaps?: number
@@ -150,6 +171,8 @@ export interface FrameUpdate {
 }
 
 interface Sent {
+  /** The Market's data these were sent from; another one means the Market joined again. */
+  data: MarketData
   increments: Increments | null
   lastPrice: number | null
   stale: boolean
@@ -249,10 +272,14 @@ export function createFrameUpdater() {
   let account: AccountView | null = null
   let connection: ConnectionState = 'offline'
   let gaps = 0
-  const sent = {} as Record<MarketId, Sent>
-  const candlesSent = {} as Record<MarketId, Record<Interval, CandlesSent>>
-  for (const market of MARKETS) {
-    sent[market] = {
+  const sent: Partial<Record<MarketId, Sent>> = {}
+  const candlesSent: Partial<Record<MarketId, Record<Interval, CandlesSent>>> = {}
+  /** What has been sent of a Market, from nothing when it is new to `state` or joined it again. */
+  const sentFor = (market: MarketId, data: MarketData) => {
+    const before = sent[market]
+    if (before?.data === data) return { last: before, candles: candlesSent[market]!, fresh: false }
+    const last: Sent = {
+      data,
       increments: null,
       lastPrice: null,
       stale: false,
@@ -262,13 +289,41 @@ export function createFrameUpdater() {
       bids: emptyRows(),
       asks: emptyRows(),
     }
-    candlesSent[market] = {} as Record<Interval, CandlesSent>
+    const candles = {} as Record<Interval, CandlesSent>
     for (const interval of INTERVALS) {
-      candlesSent[market][interval] = { revision: 0, edits: 0, newest: -Infinity }
+      candles[interval] = { revision: 0, edits: 0, newest: -Infinity }
     }
+    sent[market] = last
+    candlesSent[market] = candles
+    // A Market seen before was removed and joined again: the view drops what it kept of it.
+    return { last, candles, fresh: before !== undefined }
   }
 
+  let tickersAt = -Infinity
+  const tickersSent: Partial<Record<MarketId, Ticker>> = {}
+  let streamedSent: MarketId[] | null = null
+
   return {
+    /**
+     * What of the live state shows whatever the view shows, Replay included: the ticker figures
+     * that changed, at most every `TICKER_EVERY_MS`, and the streamed Markets when they changed.
+     */
+    live(live: MarketState, now: number): Pick<FrameUpdate, 'tickers' | 'streamed'> {
+      const out: Pick<FrameUpdate, 'tickers' | 'streamed'> = {}
+      if (live.streamed !== streamedSent) {
+        streamedSent = live.streamed
+        out.streamed = live.streamed
+      }
+      if (now - tickersAt < TICKER_EVERY_MS) return out
+      for (const [market, ticker] of Object.entries(live.tickers) as [MarketId, Ticker][]) {
+        if (tickersSent[market] === ticker) continue
+        tickersSent[market] = ticker
+        ;(out.tickers ??= {})[market] = { ...ticker, increments: live.increments[market] ?? null }
+      }
+      if (out.tickers) tickersAt = now
+      return out
+    },
+
     /** The change since the previous call, or null when there is none. */
     take(
       state: MarketState,
@@ -298,11 +353,12 @@ export function createFrameUpdater() {
         gaps = state.gaps
         changed = true
       }
-      for (const market of MARKETS) {
-        const data = state.markets[market]
-        const last = sent[market]
+      for (const market of marketsIn(state)) {
+        const data = state.markets[market]!
+        const { last, candles: candlesOf, fresh } = sentFor(market, data)
         const change: MarketChange = {}
-        let marketChanged = false
+        let marketChanged = fresh
+        if (fresh) change.fresh = true
         if (wanted.panel === 'trades') {
           const from = Math.max(last.tradesSeen, data.trades.total - TRADE_ROWS)
           const trades = tradesSince(data.trades, from)
@@ -351,7 +407,7 @@ export function createFrameUpdater() {
           marketChanged = true
         }
         for (const interval of INTERVALS) {
-          const candles = candleChange(data.candles[interval], candlesSent[market][interval])
+          const candles = candleChange(data.candles[interval], candlesOf[interval])
           if (!candles) continue
           change.candles ??= {}
           change.candles[interval] = candles

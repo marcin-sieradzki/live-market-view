@@ -1,5 +1,23 @@
-export const MARKETS = ['BTC-USD', 'ETH-USD'] as const
+/**
+ * The ten Markets on offer: Coinbase's USD Markets with the most 24h volume, stablecoins left out,
+ * as checked on 2026-12-04 (ADR 0018, docs/coinbase-feed.md). Fixed here and revisited by hand.
+ */
+export const MARKETS = [
+  'BTC-USD',
+  'ETH-USD',
+  'ZEC-USD',
+  'SOL-USD',
+  'XRP-USD',
+  'HYPE-USD',
+  'NEAR-USD',
+  'SUI-USD',
+  'LINK-USD',
+  'ADA-USD',
+] as const
 export type MarketId = (typeof MARKETS)[number]
+
+/** A Market's base asset, as sizes are shown: BTC for BTC-USD. */
+export const baseOf = (market: MarketId) => market.slice(0, -4)
 
 export function isMarketId(value: unknown): value is MarketId {
   return MARKETS.includes(value as MarketId)
@@ -16,9 +34,10 @@ export type ConnectionState = 'connecting' | 'live' | 'reconnecting' | 'stale' |
 
 /**
  * Why every Book went Stale (ADR 0007): a Gap in the sequence numbers, 5 s of silence, the socket
- * closing, or the worker restarting with no Book yet rebuilt.
+ * closing, or the worker restarting with no Book yet rebuilt; or why some did: they `joined` the
+ * streamed Markets and wait for their snapshot, or `left` them and are no longer updated (ADR 0018).
  */
-export type StaleReason = 'gap' | 'silence' | 'closed' | 'restart'
+export type StaleReason = 'gap' | 'silence' | 'closed' | 'restart' | 'joined' | 'left'
 
 /** Open, high, low and close in ticks, volume in size units (ADR 0011); `start` in exchange ms. */
 export interface Candle {
@@ -28,6 +47,17 @@ export interface Candle {
   low: number
   close: number
   volume: number
+}
+
+/** What the `ticker` channel says of a Market: prices in ticks, volume in size units (ADR 0011). */
+export interface Ticker {
+  price: number
+  /** The change over 24 hours, in hundredths of a percent. */
+  change: number
+  /** Traded over 24 hours, in size units. */
+  volume: number
+  bid: number
+  ask: number
 }
 
 /** `seq` is the Feed's sequence number, carried so a skipped one can be found (ADR 0007). */
@@ -63,7 +93,14 @@ export type MarketEvent =
       asks: number[]
     }
   | { kind: 'heartbeat'; seq: number; receivedAt: number; counter: number }
+  /** One Market's `ticker` figures, which every one of the ten gets (ADR 0018). */
+  | ({ kind: 'ticker'; seq: number; receivedAt: number; market: MarketId } & Ticker)
   | { kind: 'increments'; receivedAt: number; market: MarketId; increments: Increments }
   | { kind: 'connection'; receivedAt: number; state: ConnectionState }
-  /** Every Book is Stale until its next snapshot; logged so Replay shows Gaps too (ADR 0007). */
-  | { kind: 'stale'; receivedAt: number; reason: StaleReason }
+  /** The Markets whose Book and Trades stream from now on (ADR 0018). */
+  | { kind: 'streams'; receivedAt: number; markets: MarketId[] }
+  /**
+   * Every Book, or only those of `markets`, is Stale until its next snapshot; logged so Replay
+   * shows Gaps too (ADR 0007).
+   */
+  | { kind: 'stale'; receivedAt: number; reason: StaleReason; markets?: MarketId[] }

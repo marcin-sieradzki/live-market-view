@@ -2,6 +2,7 @@ import {
   applyEvent,
   createMarketState,
   MARKETS,
+  marketsIn,
   type MarketEvent,
   type MarketId,
   type MarketState,
@@ -180,8 +181,10 @@ function append(chunk: Chunk, event: MarketEvent): void {
       break
     case 'backfill':
     case 'heartbeat':
+    case 'ticker':
     case 'increments':
     case 'connection':
+    case 'streams':
     case 'stale':
       chunk.kind[i] = OTHER
       chunk.ref[i] = chunk.others.length
@@ -208,7 +211,9 @@ export function record(recording: Recording, event: MarketEvent, live: MarketSta
     while (chunks.length > 1 && chunks[1]!.start <= recording.end - WINDOW_MS) chunks.shift()
   }
   switch (event.kind) {
+    // Ticker figures feed the tabs and the picker, which show live in Replay too.
     case 'heartbeat':
+    case 'ticker':
       return
     case 'increments':
       recording.increments[event.market] = event
@@ -219,6 +224,7 @@ export function record(recording: Recording, event: MarketEvent, live: MarketSta
     case 'trade':
     case 'book':
     case 'connection':
+    case 'streams':
     case 'stale':
       append(chunks.at(-1)!, event)
       return
@@ -286,6 +292,31 @@ function decode(chunk: Chunk, i: number): MarketEvent {
       // Only a damaged or foreign file holds another code; loading it reports the error.
       throw new Error(`Unknown event code ${kind} in Recording chunk ${chunk.id}.`)
   }
+}
+
+/**
+ * The Markets a replayed state holds at its Playhead (ADR 0018): those streaming then, or, for a
+ * Recording that never recorded which streamed (a version 1 file), those it has data for.
+ */
+export function marketsAt(state: MarketState): MarketId[] {
+  if (state.streamed.length > 0) return state.streamed
+  return MARKETS.filter((market) => marketsIn(state).includes(market))
+}
+
+/** Every Market the Recording holds at some Playhead, in the order Markets are offered. */
+export function recordedMarkets(recording: Recording): MarketId[] {
+  const found = new Set<MarketId>()
+  for (const chunk of recording.chunks) {
+    for (const market of chunk.snapshot.streamed ?? []) found.add(market)
+    for (const market of Object.keys(chunk.snapshot.markets) as MarketId[]) found.add(market)
+    for (let i = 0; i < chunk.n; i += 1) {
+      if (chunk.kind[i] !== OTHER) found.add(MARKETS[chunk.market[i]!]!)
+    }
+    for (const event of chunk.others) {
+      if (event.kind === 'streams') for (const market of event.markets) found.add(market)
+    }
+  }
+  return MARKETS.filter((market) => found.has(market))
 }
 
 /** A market state fed from a Recording, and how far into it it has played. */
@@ -389,8 +420,10 @@ export function recordedEvents(recording: Recording): MarketEvent[] {
   const first = recording.chunks[0]
   if (!span || !first) return []
   const out: MarketEvent[] = []
-  for (const market of MARKETS) {
-    const saved = first.snapshot.markets[market]
+  for (const [market, saved] of Object.entries(first.snapshot.markets) as [
+    MarketId,
+    NonNullable<Snapshot['markets'][MarketId]>,
+  ][]) {
     const pairs = (side: typeof saved.bids) => {
       const flat: number[] = []
       // Saved worst first; the Feed sends the nearest Level first.

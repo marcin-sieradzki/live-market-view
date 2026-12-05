@@ -7,14 +7,27 @@ A live crypto market view, built to measure and show rendering performance in a 
 - replay: record a session, then play it back at 1x, 5x and 20x with a scrubber;
 - a performance panel with FPS, frame time and messages per second.
 - a Paper account: $10,000 of pretend USD to trade against the live Book, with leverage, Take-profit, Stop-loss and Liquidation.
+- ten Markets, opened as tabs from a Market picker with live prices, 24h change and a 1-hour line.
 
 Data comes from Coinbase Advanced Trade's public WebSocket (no account needed). Dark and light themes, WCAG 2.2 AA.
 
+## Markets
+
+Ten Markets are on offer, all priced in USD: BTC, ETH, ZEC, SOL, XRP, HYPE, NEAR, SUI, LINK and ADA ([ADR 0018](docs/adr/0018-open-and-held-markets-stream-in-full.md)). One WebSocket carries them all.
+
+- **Open Markets** are the tabs across the top bar. A first visit opens BTC-USD and ETH-USD. Each tab shows its Market's price and 24h change; Delete or the tab's cross closes it, but never the last. Opening a fifth closes the tab used longest ago.
+- **Held Markets** have a Position or a resting Order. A Held Market keeps streaming after its tab closes, its tab is never the one the cap closes, and the tab shows a dot in its P&L colour. If all four tabs are Held, a fifth opens anyway.
+- **Streamed Markets** are the Open and Held Markets: only they stream their Book and Trades, and only they are recorded. Every Market streams its ticker (price, 24h change and volume), which the tabs and the picker show. The status bar counts the streamed Markets.
+- **The Market picker** opens from "+ Market" or with `/` (anywhere but a text field). Search by base asset or name (`sol` or `solana`). Filter to All, Starred or Held Markets. Starred Markets come first, then the rest by 24h volume in USD. Up and Down move between the search and the rows, Enter picks and Esc closes. Each row has a 1-hour line, drawn from 60 1-minute Candles fetched on the picker's first open and then moved on by the ticker. On a phone the picker is a full-screen sheet.
+- **Kept for the next visit:** the open tabs, the starred Markets and the Market on screen, in localStorage.
+- **Replay** keeps one Playhead for every Market. A tab whose Market the Recording does not hold at the Playhead is disabled and says so. A loaded `.lmvr` file shows its own Markets as tabs until Back to live.
+- **A Fill off screen** (a limit Order, Take-profit, Stop-loss or Liquidation in another Market) is announced with its Market, and its toast has Show, which opens that Market's tab.
+
 ## Paper trading
 
-The ticket column on the right trades a Paper account: $10,000 of pretend USD, on BTC-USD and ETH-USD, against the live Market. It works like a perpetual-futures screen ([ADR 0017](docs/adr/0017-paper-trading-runs-in-the-worker-as-perpetuals.md)):
+The ticket column on the right trades a Paper account: $10,000 of pretend USD, in any of the ten Markets, against the live Market. It works like a perpetual-futures screen ([ADR 0017](docs/adr/0017-paper-trading-runs-in-the-worker-as-perpetuals.md)):
 
-- **Orders.** A market Order fills at once. A limit Order rests until a Trade goes through its price or it is cancelled; one that already crosses the Book fills at once, as a market Order would. Size is typed in USD or in BTC/ETH and rounded to Coinbase's increments; under $10 is refused. At most 20 Orders rest at once, each with its Margin and fee set aside.
+- **Orders.** A market Order fills at once. A limit Order rests until a Trade goes through its price or it is cancelled; one that already crosses the Book fills at once, as a market Order would. Size is typed in USD or in the Market's base asset and rounded to that Market's increments; under $10 is refused. At most 20 Orders rest at once, each with its Margin and fee set aside.
 - **Positions.** One per Market, long or short: an Order on the other side reduces it, and a large enough one flips it. Leverage is 1x to 10x and stays with the Position. Margin is isolated: each Position's is set aside on its own, so one Liquidation cannot reach the rest of the balance.
 - **Take-profit and Stop-loss** go on an Order or an open Position. They trigger on Trades, as a real stop does, and close by walking the Book.
 - **Liquidation** comes when a Position's Margin left falls below 0.5% of its size at the Mid price. It closes like a market Order, and what is left of the Margin returns to the balance.
@@ -162,7 +175,7 @@ flowchart TB
   style TRADEV fill:transparent,stroke:#94a3b8,stroke-dasharray:4 3
 ```
 
-**1. Feed.** One WebSocket to Coinbase Advanced Trade carries the heartbeats, market_trades and level2 channels for both Markets ([`src/feed/socket.ts`](src/feed/socket.ts), [docs/coinbase-feed.md](docs/coinbase-feed.md)). The Feed adapter ([`src/feed/feed.ts`](src/feed/feed.ts), [`coinbase.ts`](src/feed/coinbase.ts)) parses each raw message into market events, checks its sequence number and watches for silence; nothing above it knows the exchange's format ([ADR 0003](docs/adr/0003-coinbase-advanced-trade-behind-an-adapter.md)). On start the worker also asks the Exchange REST API for each Market's increments ([`increments.ts`](src/feed/increments.ts)) and pages back 3,000 1m Candles ([`backfill.ts`](src/feed/backfill.ts), [ADR 0006](docs/adr/0006-candles-are-built-from-trades.md)). All of it runs in the worker ([`src/worker.ts`](src/worker.ts), [ADR 0004](docs/adr/0004-the-feed-runs-in-a-web-worker.md)), and each layer imports only the one below ([ADR 0009](docs/adr/0009-four-layers.md)).
+**1. Feed.** One WebSocket to Coinbase Advanced Trade carries the heartbeats, market_trades and level2 channels for the streamed Markets, and the ticker channel for all ten ([`src/feed/socket.ts`](src/feed/socket.ts), [docs/coinbase-feed.md](docs/coinbase-feed.md)). The Feed adapter ([`src/feed/feed.ts`](src/feed/feed.ts), [`coinbase.ts`](src/feed/coinbase.ts)) parses each raw message into market events, checks its sequence number and watches for silence; nothing above it knows the exchange's format ([ADR 0003](docs/adr/0003-coinbase-advanced-trade-behind-an-adapter.md)). On start the worker also asks the Exchange REST API for each Market's increments ([`increments.ts`](src/feed/increments.ts)) and pages back 3,000 1m Candles ([`backfill.ts`](src/feed/backfill.ts), [ADR 0006](docs/adr/0006-candles-are-built-from-trades.md)). All of it runs in the worker ([`src/worker.ts`](src/worker.ts), [ADR 0004](docs/adr/0004-the-feed-runs-in-a-web-worker.md)), and each layer imports only the one below ([ADR 0009](docs/adr/0009-four-layers.md)).
 
 **2. Market state.** Market events are applied to a pure market state, with no sockets, timers or DOM ([`src/market/market-state.ts`](src/market/market-state.ts)): the Book of each Market, its recent Trades, Candles for every Interval built from those Trades ([ADR 0006](docs/adr/0006-candles-are-built-from-trades.md)) and the Session stats. Prices and sizes are integer ticks and units from here on ([ADR 0011](docs/adr/0011-prices-are-integer-ticks.md)).
 
@@ -267,7 +280,7 @@ flowchart LR
   style MT fill:#64748b0d,stroke:#94a3b8
 ```
 
-**8. Recording files.** The transport bar ([`TransportBar.tsx`](src/view/TransportBar.tsx)) sends replay commands to the Session: play, pause, 1x, 5x or 20x, seek, step and Back to live. A seek starts from the nearest Snapshot and plays the events up to the Playhead. Export saves the Recording as a `.lmvr` file, a small header and gzipped typed arrays ([`recording-file.ts`](src/session/recording-file.ts)); Load replays one with the same transport bar until Back to live ([`RecordingFiles.tsx`](src/view/RecordingFiles.tsx), [ADR 0005](docs/adr/0005-a-recording-is-the-event-log.md)).
+**8. Recording files.** The transport bar ([`TransportBar.tsx`](src/view/TransportBar.tsx)) sends replay commands to the Session: play, pause, 1x, 5x or 20x, seek, step and Back to live. A seek starts from the nearest Snapshot and plays the events up to the Playhead. Export saves the Recording as a `.lmvr` file, a small header and gzipped typed arrays, listing its Markets (file version 2; a version 1 file reads as BTC-USD and ETH-USD) ([`recording-file.ts`](src/session/recording-file.ts)); Load replays one with the same transport bar until Back to live ([`RecordingFiles.tsx`](src/view/RecordingFiles.tsx), [ADR 0005](docs/adr/0005-a-recording-is-the-event-log.md)).
 
 ### Stress mode
 
@@ -336,7 +349,8 @@ Node 22.
 - `npm run dev`: the app on the live Coinbase Feed. Add `?feed=fixture` to play the recorded minute in `fixtures/coinbase-60s.ndjson` instead (no network; regenerate it with `npm run fixture`).
 - `npm run check`: types, lint (including the layer rule of ADR 0009), format and unit tests.
 - `npm run build && npm run budget`: the static build, and the 150 KB gzipped JavaScript budget.
-- `npm run a11y`: builds, then runs axe in both themes on each side tab and a Stale Book (`scripts/a11y.mjs`); it needs Playwright's Chromium, so it is not part of `npm run check`.
+- `npm run a11y`: builds, then runs axe in both themes on each side tab, the Market picker and a Stale Book (`scripts/a11y.mjs`); it needs Playwright's Chromium, so it is not part of `npm run check`.
+- `npm run journey:markets`: builds, then walks the Market tabs and picker in a browser (`scripts/markets-journey.mjs`): opening by click and by `/`, search, stars, the cap of 4, a Stop-loss toast with Show in a Market off screen, and the phone layout. Like `npm run journey`, it runs on Marcin's computer.
 
 Code sits in four layers under `src/`: `feed` (the Coinbase adapter), `market` (pure market state), `session` and `view`; `src/worker.ts` runs the first three in a Web Worker.
 
@@ -377,3 +391,5 @@ From one short pass in a sandbox (4x throttled, software rendering, 3 s a row), 
 `npm run build && npm run budget`: 147.0 KB gzipped of the 150 KB budget (the app 137.1 KB, the worker 9.9 KB). Stress mode loads only with `?stress=1`, in its own chunks that the budget lists but does not count: 4.6 KB (the Stress bar 1.2 KB, the main-thread parser 1.4 KB, the Stress player in the worker 2.0 KB). Stress mode added 0.9 KB to the app (the switches the frame loop reads) and 0.6 KB to the worker (routing its messages).
 
 Paper trading (2026-12-03, after its code review): the first load is 149.9 KB (the app 138.8 KB, the worker 11.1 KB). The trading code loads after the first live Frame or Order, in chunks that share a 25 KB cap of their own: 24.9 KB (the view's trading UI 17.3 KB, the Paper account in the worker 7.2 KB, the catch-up Candle fetcher 0.4 KB). The phone's ticket sheet is a native `<dialog>` because ui-sdk's Drawer or Dialog would not fit in that cap.
+
+Markets (2026-12-04, spec #33): the first load is 150.0 KB (the app 137.6 KB, the worker 12.4 KB), right at the budget. The bytes came from tailwind-merge built with only the class groups the app uses (about 7 KB raw), Vite's modulepreload polyfill left out, and the Market names, 24h volume and 1-hour lines kept in the picker's chunk. The Market picker loads on its first open in chunks with a 36 KB cap of their own: 33.9 KB (the picker 20.7 KB and ui-sdk's Dialog part 13.2 KB). ui-sdk's Command would have been the natural search list, but it alone is 12 KB, so the rows are buttons with a search field above them. The trading chunks are at 24.8 KB of their 25 KB; the picker's 1-hour Candles come from the trading chunk's Candle fetcher rather than a second one.

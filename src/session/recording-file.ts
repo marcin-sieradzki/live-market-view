@@ -3,11 +3,13 @@ import {
   createMarketState,
   INTERVALS,
   MARKETS,
+  marketOf,
+  marketsIn,
   type Interval,
   type MarketId,
   type MarketState,
 } from '../market/market-state.ts'
-import type { Chunk, Recording } from './recording.ts'
+import { recordedMarkets, type Chunk, type Recording } from './recording.ts'
 
 /**
  * A Recording saved to a file (ADR 0005), so Stress mode replays the same load on every run
@@ -19,11 +21,15 @@ import type { Chunk, Recording } from './recording.ts'
  *   payload    u32 manifest length, the manifest as JSON, padding to 8 bytes, then every typed
  *              array of the Recording back to back, each at a multiple of 8 bytes
  *
- * The manifest holds the rare events, Increments, backfill and Snapshot fields as JSON, and each
+ * The manifest lists the Markets the Recording holds (`markets`, from version 2), so a loaded
+ * file's Markets open as tabs (ADR 0018); a version 1 file could hold only BTC-USD and ETH-USD.
+ * It holds the rare events, Increments, backfill and Snapshot fields as JSON, and each
  * typed array as `{ "$a": index }` into its `arrays` table. Numbers JSON cannot hold
  * (±Infinity, NaN, -0) are written as `{ "$n": "Infinity" }`.
  */
-export const RECORDING_FILE_VERSION = 1
+export const RECORDING_FILE_VERSION = 2
+/** What a version 1 file holds: the two Markets on offer before there were more. */
+const VERSION_1_MARKETS: MarketId[] = ['BTC-USD', 'ETH-USD']
 export const RECORDING_FILE_EXTENSION = '.lmvr'
 
 const MAGIC = 'LMVR'
@@ -35,6 +41,8 @@ export interface SavedRecording {
   recording: Recording
   /** Only its Candles are set: what `replayFrom` copies from live (ADR 0005). */
   history: MarketState
+  /** The Markets it holds at some Playhead, in the order Markets are offered. */
+  markets: MarketId[]
 }
 
 const TYPES = {
@@ -135,6 +143,7 @@ function unpack(value: unknown, arrays: Column[]): unknown {
 }
 
 interface Manifest {
+  markets?: unknown
   end: unknown
   nextId: number
   increments: unknown
@@ -162,13 +171,13 @@ export async function encodeRecording(
   const first = recording.chunks[0]
   const history: Partial<Record<MarketId, Partial<Record<Interval, Float64Array>>>> = {}
   if (first) {
-    for (const market of MARKETS) {
+    for (const market of marketsIn(live)) {
       const series: Partial<Record<Interval, Float64Array>> = {}
       for (const interval of INTERVALS) {
-        const newest = first.snapshot.markets[market].newest[interval]
+        const newest = first.snapshot.markets[market]?.newest[interval]
         const before = newest ? newest.start : -Infinity
         series[interval] = packCandles(
-          candlesBefore(live.markets[market].candles[interval], before),
+          candlesBefore(live.markets[market]!.candles[interval], before),
         )
       }
       history[market] = series
@@ -193,6 +202,7 @@ export async function encodeRecording(
   const arrays: Column[] = []
   const body = pack(
     {
+      markets: recordedMarkets(recording),
       end: recording.end,
       nextId: recording.nextId,
       increments: recording.increments,
@@ -244,9 +254,9 @@ export async function decodeRecording(bytes: Uint8Array | ArrayBuffer): Promise<
   }
   const header = new DataView(file.buffer, file.byteOffset, HEADER_BYTES)
   const version = header.getUint16(4, true)
-  if (version !== RECORDING_FILE_VERSION) {
+  if (version < 1 || version > RECORDING_FILE_VERSION) {
     fail(
-      `it is Recording file version ${version}, and this app reads version ${RECORDING_FILE_VERSION}`,
+      `it is Recording file version ${version}, and this app reads versions 1 to ${RECORDING_FILE_VERSION}`,
     )
   }
   let payload: Uint8Array
@@ -280,6 +290,7 @@ export async function decodeRecording(bytes: Uint8Array | ArrayBuffer): Promise<
     return new Type(payload.buffer as ArrayBuffer, from, length) as Column
   })
   const body = unpack(manifest, arrays) as {
+    markets?: MarketId[]
     end: number
     nextId: number
     increments: Recording['increments']
@@ -298,13 +309,19 @@ export async function decodeRecording(bytes: Uint8Array | ArrayBuffer): Promise<
     }
     return { ...chunk, ...columns } as Chunk
   })
+  let markets = VERSION_1_MARKETS
+  if (version >= 2) {
+    if (!Array.isArray(body.markets) || body.markets.some((m) => !MARKETS.includes(m)))
+      fail('its list of Markets is damaged')
+    markets = MARKETS.filter((market) => body.markets!.includes(market))
+  }
   const history = createMarketState()
   for (const market of MARKETS) {
     for (const interval of INTERVALS) {
       const packed = body.history?.[market]?.[interval]
       if (!packed) continue
-      for (const candle of unpackCandles(packed))
-        putCandle(history.markets[market].candles[interval], candle)
+      const series = marketOf(history, market).candles[interval]
+      for (const candle of unpackCandles(packed)) putCandle(series, candle)
     }
   }
   return {
@@ -316,5 +333,6 @@ export async function decodeRecording(bytes: Uint8Array | ArrayBuffer): Promise<
       backfill: body.backfill,
     },
     history,
+    markets,
   }
 }

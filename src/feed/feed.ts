@@ -32,15 +32,22 @@ export interface FeedOptions {
   random: () => number
   /** The worker was restarted: every Book is Stale until the first snapshots arrive. */
   restarted?: boolean
+  /** The Markets whose Book and Trades stream at first; BTC-USD and ETH-USD when left out. */
+  markets?: readonly MarketId[]
 }
 
 export interface Feed {
+  /**
+   * Streams the Book and Trades of these Markets from now on (ADR 0018): subscribes those that
+   * joined and unsubscribes those that left, on the same connection.
+   */
+  stream(markets: readonly MarketId[]): void
   /** Closes the connection and stops reconnecting. */
   stop(): void
 }
 
-/** The Feed's sequence numbers count every channel together (docs/coinbase-feed.md). */
-const CHANNELS = ['heartbeats', 'market_trades', 'level2'] as const
+/** The channels that carry a streamed Market's Trades and Book. */
+const STREAMS = ['market_trades', 'level2'] as const
 
 /** Heartbeats come about once a second; this long without any message is a dead connection. */
 export const SILENCE_MS = 5000
@@ -68,9 +75,14 @@ export function backoffMs(attempt: number, random: () => number): number {
  */
 export function startFeed(options: FeedOptions, onEvent: (event: MarketEvent) => void): Feed {
   const { increments, now, schedule, random } = options
+  /** The Markets whose Book and Trades stream (ADR 0018). */
+  let streamed: MarketId[] = [...(options.markets ?? ['BTC-USD', 'ETH-USD'])]
+  // Every Market's increments go first, so market state can read its prices and its ticker's.
   for (const market of MARKETS) {
     onEvent({ kind: 'increments', receivedAt: now(), market, increments: increments[market] })
   }
+  const tell = () => onEvent({ kind: 'streams', receivedAt: now(), markets: streamed })
+  tell()
 
   let state: ConnectionState | null = null
   const name = (next: ConnectionState) => {
@@ -79,8 +91,10 @@ export function startFeed(options: FeedOptions, onEvent: (event: MarketEvent) =>
     onEvent({ kind: 'connection', receivedAt: now(), state })
   }
 
-  /** Markets whose Book waits for a snapshot; every Market while the Books are Stale. */
+  /** Markets whose Book waits for a snapshot; every streamed Market while the Books are Stale. */
   const waiting = new Set<MarketId>()
+  /** Markets that joined a live connection and wait for their snapshot; the Feed stays live. */
+  const joining = new Set<MarketId>()
   /** Attempts in a row that ended before every Book was rebuilt. */
   let failures = 0
   let stopped = false
@@ -88,9 +102,18 @@ export function startFeed(options: FeedOptions, onEvent: (event: MarketEvent) =>
   let cancelRetry = () => {}
 
   const markStale = (reason: StaleReason) => {
-    for (const market of MARKETS) waiting.add(market)
+    for (const market of streamed) waiting.add(market)
+    joining.clear()
     onEvent({ kind: 'stale', receivedAt: now(), reason })
   }
+  /** Asks the open connection to start or stop streaming these Markets' Book and Trades. */
+  const send = (connection: Connection, type: string, markets: MarketId[]) => {
+    if (markets.length === 0) return
+    for (const channel of STREAMS)
+      connection.send(JSON.stringify({ type, product_ids: markets, channel }))
+  }
+  /** True once the open connection has been sent its subscriptions. */
+  let subscribed = false
 
   /** Ends the current connection, whatever went wrong, and plans the next attempt. */
   const drop = (reason: Exclude<StaleReason, 'restart'>) => {
@@ -120,9 +143,14 @@ export function startFeed(options: FeedOptions, onEvent: (event: MarketEvent) =>
       open() {
         if (!mine()) return
         watch()
-        for (const channel of CHANNELS) {
-          connection.send(JSON.stringify({ type: 'subscribe', product_ids: MARKETS, channel }))
-        }
+        connection.send(
+          JSON.stringify({ type: 'subscribe', product_ids: streamed, channel: 'heartbeats' }),
+        )
+        connection.send(
+          JSON.stringify({ type: 'subscribe', product_ids: MARKETS, channel: 'ticker' }),
+        )
+        send(connection, 'subscribe', streamed)
+        subscribed = true
         name(waiting.size > 0 ? 'stale' : 'live')
         if (waiting.size === 0) failures = 0
       },
@@ -133,8 +161,14 @@ export function startFeed(options: FeedOptions, onEvent: (event: MarketEvent) =>
         if (seq !== lastSeq + 1) return drop('gap')
         lastSeq = seq
         for (const event of events) {
+          // Some of a Market's messages are still on the way after it is unsubscribed.
+          if ((event.kind === 'book' || event.kind === 'trade') && !streamed.includes(event.market))
+            continue
           onEvent(event)
-          if (event.kind === 'book' && event.snapshot) waiting.delete(event.market)
+          if (event.kind === 'book' && event.snapshot) {
+            waiting.delete(event.market)
+            joining.delete(event.market)
+          }
         }
         if (waiting.size === 0 && state !== 'live') {
           failures = 0
@@ -145,6 +179,7 @@ export function startFeed(options: FeedOptions, onEvent: (event: MarketEvent) =>
         if (mine()) drop('closed')
       },
     })
+    subscribed = false
     current = { connection, cancelWatchdog: () => cancelWatchdog() }
     // A connection that never opens is as dead as one that falls silent.
     watch()
@@ -155,6 +190,35 @@ export function startFeed(options: FeedOptions, onEvent: (event: MarketEvent) =>
   attempt()
 
   return {
+    stream(markets) {
+      const next = MARKETS.filter((market) => markets.includes(market))
+      const joined = next.filter((market) => !streamed.includes(market))
+      const left = streamed.filter((market) => !next.includes(market))
+      if (joined.length === 0 && left.length === 0) return
+      streamed = next
+      tell()
+      for (const market of left) {
+        waiting.delete(market)
+        joining.delete(market)
+      }
+      if (joined.length > 0) {
+        for (const market of joined) (waiting.size > 0 ? waiting : joining).add(market)
+        onEvent({ kind: 'stale', receivedAt: now(), reason: 'joined', markets: joined })
+      }
+      // A Market no longer streamed keeps its last Book, which nothing updates any more.
+      if (left.length > 0)
+        onEvent({ kind: 'stale', receivedAt: now(), reason: 'left', markets: left })
+      // Unsubscribed and subscribed here only on a connection already told what to stream; one
+      // still opening subscribes the whole set when it opens.
+      if (current && subscribed) {
+        send(current.connection, 'subscribe', joined)
+        send(current.connection, 'unsubscribe', left)
+      }
+      if (waiting.size === 0 && current && subscribed && state !== 'live') {
+        failures = 0
+        name('live')
+      }
+    },
     stop() {
       stopped = true
       cancelRetry()

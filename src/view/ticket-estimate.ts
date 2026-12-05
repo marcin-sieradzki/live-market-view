@@ -1,5 +1,12 @@
-import type { Estimate, Increments, MarketId, Ticket, TicketEstimate } from '../session/protocol.ts'
-import { BASE, incrementsFor } from './account-panel.ts'
+import {
+  baseOf,
+  type Estimate,
+  type Increments,
+  type MarketId,
+  type Ticket,
+  type TicketEstimate,
+} from '../session/protocol.ts'
+import { incrementsFor } from './account-panel.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import { formatMoney, parseMoney } from './money.ts'
 import { trading } from './trading-bridge.ts'
@@ -114,7 +121,7 @@ export function estimateFields(estimate: TicketEstimate | null): Record<string, 
   const levels = order.levels === 1 ? '1 Level' : `${order.levels} Levels`
   return {
     hint: steps
-      ? `≈ ${formatUnitsTo(order.size, steps.size, 8)} ${BASE[order.market]} · ${formatMoney(order.notional)}`
+      ? `≈ ${formatUnitsTo(order.size, steps.size, 8)} ${baseOf(order.market)} · ${formatMoney(order.notional)}`
       : `≈ ${formatMoney(order.notional)}`,
     price: price(order.price),
     slippage: `${bps} bps · ${levels}`,
@@ -136,7 +143,7 @@ function crossingText(order: Estimate, steps: Increments | null): string {
     order.rests === 0
       ? 'All of it'
       : steps
-        ? `${formatUnitsTo(crossed, steps.size, 3).replace(/\.?0+$/, '')} ${BASE[order.market]}`
+        ? `${formatUnitsTo(crossed, steps.size, 3).replace(/\.?0+$/, '')} ${baseOf(order.market)}`
         : 'Part of it'
   return `${what} over ${levels} at 0.05% taker`
 }

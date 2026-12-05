@@ -5,6 +5,8 @@ import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
   plugins: [react(), babel({ presets: [reactCompilerPreset()] }), tailwindcss()],
+  // Every browser the app supports has modulepreload; Vite's polyfill for it is dead weight.
+  build: { modulePreload: { polyfill: false } },
   worker: { format: 'es' },
   test: {
     include: ['src/**/*.test.ts'],

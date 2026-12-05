@@ -18,3 +18,7 @@ Measured by `scripts/contrast.mjs`, which runs in `npm run check`:
 - The price pill's tint peaks at `--tint-peak` (16% dark, 6% light), not design D's 20%: at 20% the change text fell to 3.7:1 in light.
 - The light theme's live accent is a darker gradient (`#2f6fdc` → `#7c5ce6` → `#c93d8a`); design D's reached only 2.7:1 on white, below 3:1 for the price line, dot and tab underline.
 - The focus ring uses `--acc`, not `--live-1`, which was 2.6:1 on white.
+
+## As built: tailwind-merge sized to the app (2026-12-04)
+
+To make room for the Market tabs (ADR 0018) inside 150 KB, `cn` builds tailwind-merge with `createTailwindMerge` and only the class groups the view writes, instead of its full default config (about 7 KB gzipped). `cn.test.ts` joins every pair of classes found in the view's sources with both and fails on any difference, so a class from a group missing here fails a test before it reaches the screen.

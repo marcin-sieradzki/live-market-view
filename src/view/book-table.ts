@@ -98,9 +98,12 @@ export function attachBookTable(table: HTMLTableElement | null): void {
   shownSpread = ''
 }
 
-/** Drops the rows kept at once, for a Frame update that starts a new state (Replay, Back to live). */
-export function clearBookRows(): void {
-  for (const market of MARKETS) {
+/**
+ * Drops the rows kept at once, for a Frame update that starts a new state (Replay, Back to live),
+ * or one Market's, when it joins the state again.
+ */
+export function clearBookRows(only?: MarketId): void {
+  for (const market of only ? [only] : MARKETS) {
     rows[market].bids.fill(0)
     rows[market].asks.fill(0)
     previousLast[market] = null

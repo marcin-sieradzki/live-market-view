@@ -4,7 +4,7 @@ import {
   candlesOf,
   createMarketState,
   INTERVALS,
-  MARKETS,
+  marketsIn,
   type MarketEvent,
   type MarketId,
   type MarketState,
@@ -13,6 +13,9 @@ import { tradesSince } from '../market/trade-ring.ts'
 import { createRecording, record, type Recording } from './recording.ts'
 
 /** Saved events for the Session's tests (seam 3): no test reaches Coinbase (ADR 0008). */
+
+/** The two Markets the saved events stream, as before there were more on offer. */
+export const TWO = ['BTC-USD', 'ETH-USD'] as const satisfies readonly MarketId[]
 
 // 2026-12-03 06:48:00 UTC.
 export const T0 = 1_796_280_480_000
@@ -25,9 +28,9 @@ export function* events(seconds: number, perSecond = 20, start = T0): Generator<
     r = (r * 1_103_515_245 + 12_345) % 2_147_483_648
     return r / 2_147_483_648
   }
-  const mid: Record<MarketId, number> = { 'BTC-USD': 5_696_243, 'ETH-USD': 159_672 }
+  const mid: Record<(typeof TWO)[number], number> = { 'BTC-USD': 5_696_243, 'ETH-USD': 159_672 }
   yield { kind: 'connection', receivedAt: start, state: 'live' }
-  for (const market of MARKETS) {
+  for (const market of TWO) {
     const bids: number[] = []
     const asks: number[] = []
     for (let i = 1; i <= 200; i += 1) {
@@ -39,7 +42,7 @@ export function* events(seconds: number, perSecond = 20, start = T0): Generator<
   }
   for (let k = 0; k < seconds * perSecond; k += 1) {
     const at = start + Math.round(((k + 1) * 1000) / perSecond)
-    const market = MARKETS[k % 2]!
+    const market = TWO[k % 2]!
     mid[market] += Math.round((rand() - 0.5) * 6)
     seq += 1
     if (k % 3 === 0) {
@@ -90,18 +93,21 @@ export function seen(state: MarketState, levels = 1000) {
   return {
     connection: state.connection,
     gaps: state.gaps,
-    markets: MARKETS.map((market) => {
-      const data = state.markets[market]
-      return {
-        bids: topLevels(data.book.bids, levels),
-        asks: topLevels(data.book.asks, levels),
-        stale: data.book.stale,
-        lastPrice: data.lastPrice,
-        stats: data.stats,
-        trades: tradesSince(data.trades, 0),
-        candles: INTERVALS.map((interval) => candlesOf(state, market, interval)),
-      }
-    }),
+    markets: marketsIn(state)
+      .sort()
+      .map((market) => {
+        const data = state.markets[market]!
+        return {
+          market,
+          bids: topLevels(data.book.bids, levels),
+          asks: topLevels(data.book.asks, levels),
+          stale: data.book.stale,
+          lastPrice: data.lastPrice,
+          stats: data.stats,
+          trades: tradesSince(data.trades, 0),
+          candles: INTERVALS.map((interval) => candlesOf(state, market, interval)),
+        }
+      }),
   }
 }
 

@@ -1,9 +1,33 @@
 import { create } from 'zustand'
-import type { Interval, MarketId, Panel, ReplaySpeed, StressSettings } from '../session/protocol.ts'
+import {
+  changeTabs,
+  firstVisit,
+  type Interval,
+  type MarketId,
+  type OpenMarkets,
+  type Panel,
+  type ReplaySpeed,
+  type StressSettings,
+} from '../session/protocol.ts'
+import {
+  readSavedMarkets,
+  SAVED_MARKETS_KEY,
+  saveMarkets,
+  type SavedMarkets,
+} from './saved-markets.ts'
+import { trading } from './trading-bridge.ts'
 import { initialTheme, keepTheme, onSystemTheme, showTheme, type Theme } from './theme.ts'
 
+/** Markets where the Paper account has a Position or a resting Order (ADR 0018). */
+export function heldMarkets(): MarketId[] {
+  const account = trading.account
+  if (!account) return []
+  return [...account.positions.map((p) => p.market), ...account.orders.map((o) => o.market)]
+}
+
 /** UI state a person changes; live market data never enters it (ADR 0016). */
-interface UiState {
+interface UiState extends OpenMarkets {
+  /** The Market on screen: one of the open tabs. */
   market: MarketId
   interval: Interval
   /** The side panel's open tab. */
@@ -22,7 +46,23 @@ interface UiState {
   trading: boolean
   /** Stress mode's load and switches (ADR 0008); null outside Stress mode (`?stress=1`). */
   stress: StressSettings | null
-  setMarket(market: MarketId): void
+  /** In Replay, the Markets the Recording holds at the Playhead; null while live (ADR 0018). */
+  replayMarkets: MarketId[] | null
+  /** A loaded file's Markets, shown as the tabs instead of the person's own until Back to live. */
+  fileMarkets: MarketId[] | null
+  /** The Market the person had on screen before a file was loaded, to show again after it. */
+  ownMarket: MarketId | null
+  setReplayMarkets(markets: MarketId[] | null, recorded: MarketId[] | null): void
+  /** Starred Markets list first in the picker (ADR 0018). */
+  starred: MarketId[]
+  toggleStar(market: MarketId): void
+  /** The Market picker is open. */
+  picking: boolean
+  setPicking(picking: boolean): void
+  /** Opens a Market's tab, or switches to it, and puts it on screen (ADR 0018). */
+  openMarket(market: MarketId): void
+  /** Closes a tab, never the last; closing the one on screen shows its neighbour. */
+  closeMarket(market: MarketId): void
   setInterval(interval: Interval): void
   setPanel(panel: Panel): void
   chooseTheme(theme: Theme): void
@@ -34,8 +74,27 @@ interface UiState {
 const start = initialTheme()
 showTheme(start.theme)
 
-export const useUi = create<UiState>()((set) => ({
+function loadMarkets(): SavedMarkets | null {
+  try {
+    return readSavedMarkets(localStorage.getItem(SAVED_MARKETS_KEY))
+  } catch {
+    return null
+  }
+}
+
+export const useUi = create<UiState>()((set, get) => ({
+  ...firstVisit(),
   market: 'BTC-USD',
+  starred: [],
+  ...loadMarkets(),
+  toggleStar: (market) =>
+    set(({ starred }) => ({
+      starred: starred.includes(market)
+        ? starred.filter((m) => m !== market)
+        : [...starred, market],
+    })),
+  picking: false,
+  setPicking: (picking) => set({ picking }),
   interval: '1m',
   panel: 'book',
   theme: start.theme,
@@ -47,7 +106,43 @@ export const useUi = create<UiState>()((set) => ({
   following: true,
   trading: false,
   stress: null,
-  setMarket: (market) => set({ market }),
+  replayMarkets: null,
+  fileMarkets: null,
+  ownMarket: null,
+  setReplayMarkets: (markets, recorded) => {
+    const s = get()
+    const patch: Partial<UiState> = {}
+    if (String(markets) !== String(s.replayMarkets)) patch.replayMarkets = markets
+    if (String(recorded) !== String(s.fileMarkets)) {
+      patch.fileMarkets = recorded
+      if (recorded && !s.fileMarkets) {
+        patch.ownMarket = s.market
+        if (!recorded.includes(s.market) && recorded[0]) patch.market = recorded[0]
+      } else if (!recorded) {
+        patch.market = s.ownMarket && s.tabs.includes(s.ownMarket) ? s.ownMarket : s.tabs[0]!
+        patch.ownMarket = null
+      }
+    }
+    if (Object.keys(patch).length > 0) set(patch)
+  },
+  openMarket: (market) => {
+    // A loaded file's tabs are its own: showing one leaves the person's tabs as they were.
+    const file = get().fileMarkets
+    if (file) {
+      if (file.includes(market)) set({ market })
+      return
+    }
+    set({ ...changeTabs(get(), heldMarkets(), { do: 'open', market, at: Date.now() }), market })
+  },
+  closeMarket: (market) => {
+    const { tabs, market: shown, fileMarkets } = get()
+    if (fileMarkets) return
+    const next = changeTabs(get(), heldMarkets(), { do: 'close', market })
+    if (next.tabs === tabs) return
+    const index = tabs.indexOf(market)
+    const neighbour = next.tabs[Math.min(index, next.tabs.length - 1)]!
+    set({ ...next, market: shown === market ? neighbour : shown })
+  },
   setInterval: (interval) => set({ interval }),
   setPanel: (panel) => set({ panel }),
   chooseTheme: (theme) => {
@@ -64,4 +159,24 @@ onSystemTheme((theme) => {
   if (useUi.getState().themeChosen) return
   showTheme(theme)
   useUi.setState({ theme })
+})
+
+// Open tabs, stars and the Market on screen are kept for the next visit (ADR 0016, 0018).
+useUi.subscribe((state, before) => {
+  const { tabs, usedAt, starred, market, ownMarket } = state
+  if (
+    tabs === before.tabs &&
+    usedAt === before.usedAt &&
+    starred === before.starred &&
+    market === before.market
+  )
+    return
+  try {
+    localStorage.setItem(
+      SAVED_MARKETS_KEY,
+      saveMarkets({ tabs, usedAt, starred, market: ownMarket ?? market }),
+    )
+  } catch {
+    // Private windows can refuse storage; the choices still hold for this visit.
+  }
 })

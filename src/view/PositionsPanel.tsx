@@ -6,15 +6,30 @@ import { attachAccount, incrementsFor } from './account-panel.ts'
 import { cn } from './cn.ts'
 import { exitsFrom, PRICE_INPUT } from './exits.ts'
 import { formatUnits } from './format.ts'
-import { HistoryTable, StatsList } from './HistoryPanels.tsx'
+import { CELL, HEAD, HistoryTable, SIGNED, StatsList, TableHead } from './HistoryPanels.tsx'
 import { sendPaper } from './paper-commands.ts'
 import { trading } from './trading-bridge.ts'
 import { POSITIONS_PLACE } from './trading-frames.ts'
 
-const HEAD =
-  'px-3 pt-1.5 pb-1 text-right text-[10.5px] font-normal tracking-[0.07em] whitespace-nowrap text-mut uppercase'
-const CELL = 'px-3 text-right whitespace-nowrap'
-const SIGNED = 'data-[sign=up]:text-up data-[sign=down]:text-down'
+const POSITION_COLUMNS = [
+  'Side',
+  'Size',
+  'Entry',
+  'Mid price',
+  'Unrealised P&L',
+  'Margin',
+  'Liquidation',
+  'Take-profit / Stop-loss',
+]
+const ORDER_COLUMNS = [
+  'Side',
+  'Type',
+  'Size',
+  'Limit price',
+  'Away from mid',
+  'Take-profit / Stop-loss',
+  'Placed',
+]
 const TAB =
   'side-tab h-9 border-0 bg-transparent px-3.5 text-[14px] font-medium text-mut hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 data-[selected]:text-fg'
 const PANEL =
@@ -255,40 +270,7 @@ export function PositionsPanel() {
           <div ref={attachAccount} className="fit-rows">
             <table className="font-number w-full border-collapse text-[12px] tabular-nums">
               <caption className="sr-only">Open Positions, valued at the Mid price</caption>
-              <thead>
-                <tr>
-                  <th scope="col" className={cn(HEAD, 'text-left')}>
-                    Market
-                  </th>
-                  <th scope="col" className={HEAD}>
-                    Side
-                  </th>
-                  <th scope="col" className={HEAD}>
-                    Size
-                  </th>
-                  <th scope="col" className={HEAD}>
-                    Entry
-                  </th>
-                  <th scope="col" className={HEAD}>
-                    Mid price
-                  </th>
-                  <th scope="col" className={HEAD}>
-                    Unrealised P&amp;L
-                  </th>
-                  <th scope="col" className={HEAD}>
-                    Margin
-                  </th>
-                  <th scope="col" className={HEAD}>
-                    Liquidation
-                  </th>
-                  <th scope="col" className={HEAD}>
-                    Take-profit / Stop-loss
-                  </th>
-                  <th scope="col" className={HEAD}>
-                    <span className="sr-only">Edit or close</span>
-                  </th>
-                </tr>
-              </thead>
+              <TableHead columns={POSITION_COLUMNS} actions="Edit or close" />
               <tbody>
                 {MARKETS.map((market) => (
                   <PositionRow key={market} market={market} onClose={close} onEdit={setEditing} />
@@ -308,37 +290,7 @@ export function PositionsPanel() {
           <div ref={attachAccount} className="fit-rows">
             <table className="font-number w-full border-collapse text-[12px] tabular-nums">
               <caption className="sr-only">Resting limit Orders</caption>
-              <thead>
-                <tr>
-                  <th scope="col" className={cn(HEAD, 'text-left')}>
-                    Market
-                  </th>
-                  <th scope="col" className={HEAD}>
-                    Side
-                  </th>
-                  <th scope="col" className={HEAD}>
-                    Type
-                  </th>
-                  <th scope="col" className={HEAD}>
-                    Size
-                  </th>
-                  <th scope="col" className={HEAD}>
-                    Limit price
-                  </th>
-                  <th scope="col" className={HEAD}>
-                    Away from mid
-                  </th>
-                  <th scope="col" className={HEAD}>
-                    Take-profit / Stop-loss
-                  </th>
-                  <th scope="col" className={HEAD}>
-                    Placed
-                  </th>
-                  <th scope="col" className={HEAD}>
-                    <span className="sr-only">Cancel</span>
-                  </th>
-                </tr>
-              </thead>
+              <TableHead columns={ORDER_COLUMNS} actions="Cancel" />
               <tbody>
                 {ORDER_SLOTS.map((slot) => (
                   <OrderRow key={slot} onCancel={cancel} />

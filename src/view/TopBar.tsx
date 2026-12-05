@@ -1,19 +1,9 @@
-import {
-  SegmentedControl,
-  SegmentedControlIndicator,
-  SegmentedControlItem,
-} from '@ui-sdk/react/segmented-control'
-import { MARKETS, type MarketId } from '../session/protocol.ts'
 import { cn } from './cn.ts'
 import { attachConnectionLabel } from './frame-loop.ts'
 import { attachTopBarStats } from './top-bar.ts'
 import { GitHubLink } from './GitHubLink.tsx'
 import { ThemeToggle } from './ThemeToggle.tsx'
-import { useUi } from './ui-store.ts'
-
-function isMarket(value: string | null): value is MarketId {
-  return MARKETS.includes(value as MarketId)
-}
+import { MarketTabs } from './MarketTabs.tsx'
 
 function Stat({ label, field, className }: { label: string; field: string; className?: string }) {
   return (
@@ -30,37 +20,17 @@ function Stat({ label, field, className }: { label: string; field: string; class
 }
 
 /**
- * Market switch, Session stats, Connection state and theme. React renders it when the Market
+ * Market tabs, Session stats, Connection state and theme. React renders it when the Market
  * changes; the frame loop writes every live value (ADR 0002).
  */
 export function TopBar() {
-  const market = useUi((s) => s.market)
-  const setMarket = useUi((s) => s.setMarket)
   return (
     <header className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-[10px] border border-hair bg-panel px-3 py-2.5">
       <h1 className="sr-only">Live market view</h1>
       <p className="sr-only">
         Press P at any time to hear the price, change, best bid and ask, and Connection state.
       </p>
-      <SegmentedControl
-        aria-label="Market"
-        value={market}
-        onValueChange={(value) => {
-          if (isMarket(value)) setMarket(value)
-        }}
-        className="rounded-[9px] border-hair bg-raise"
-      >
-        <SegmentedControlIndicator className="rounded-[7px] border-0 bg-fg" />
-        {MARKETS.map((id) => (
-          <SegmentedControlItem
-            key={id}
-            value={id}
-            className="font-number h-8 px-3 text-[13px] font-medium text-mut data-checked:text-panel"
-          >
-            {id}
-          </SegmentedControlItem>
-        ))}
-      </SegmentedControl>
+      <MarketTabs />
       <div ref={attachTopBarStats} className="contents">
         <div
           data-stat="pill"

@@ -134,6 +134,6 @@ describe('1m Candles backfilled from the exchange', () => {
   it('do not set the last price', () => {
     const state = createMarketState()
     applyEvent(state, backfill([{ start: T, price: 140 }]))
-    expect(state.markets['BTC-USD'].lastPrice).toBeNull()
+    expect(state.markets['BTC-USD']!.lastPrice).toBeNull()
   })
 })
