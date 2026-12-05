@@ -1,14 +1,12 @@
 import { Button } from '@ui-sdk/react/button'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs'
-import { useId, useState, type FormEvent } from 'react'
+import { useState } from 'react'
 import { MARKETS, MAX_ORDERS, type MarketId } from '../session/protocol.ts'
-import { attachAccount, incrementsFor } from './account-panel.ts'
+import { attachAccount } from './account-panel.ts'
 import { cn } from './cn.ts'
-import { exitsFrom, PRICE_INPUT } from './exits.ts'
-import { formatUnits } from './format.ts'
-import { CELL, HEAD, HistoryTable, SIGNED, StatsList, TableHead } from './HistoryPanels.tsx'
+import { ExitsForm } from './ExitsForm.tsx'
+import { CELL, HistoryTable, SIGNED, StatsList, TableHead } from './HistoryPanels.tsx'
 import { sendPaper } from './paper-commands.ts'
-import { trading } from './trading-bridge.ts'
 import { POSITIONS_PLACE } from './trading-frames.ts'
 
 const POSITION_COLUMNS = [
@@ -133,86 +131,6 @@ function OrderRow({ onCancel }: { onCancel(row: HTMLElement | null): void }) {
   )
 }
 
-/** A Position's exits as typed text, filled from what the account last showed. */
-function typedExits(market: MarketId): { takeProfit: string; stopLoss: string } {
-  const position = trading.account?.positions.find((p) => p.market === market)
-  const steps = incrementsFor(market)
-  const text = (ticks: number | null | undefined) =>
-    ticks == null || !steps ? '' : formatUnits(ticks, steps.price)
-  return { takeProfit: text(position?.takeProfit), stopLoss: text(position?.stopLoss) }
-}
-
-/**
- * Sets, changes or clears an open Position's Take-profit and Stop-loss. The typed prices are UI
- * state (ADR 0016); the worker judges them against the Mid price.
- */
-function ExitsEditor({ market, onDone }: { market: MarketId; onDone(): void }) {
-  const [typed, setTyped] = useState(() => typedExits(market))
-  const [note, setNote] = useState<string | null>(null)
-  const id = useId()
-  const save = async (takeProfit: string, stopLoss: string) => {
-    const exits = exitsFrom(market, takeProfit, stopLoss)
-    if ('reason' in exits) return setNote(exits.reason)
-    const result = await sendPaper({ do: 'exits', market, ...exits })
-    if (result.set) onDone()
-    else setNote(result.reason)
-  }
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
-    void save(typed.takeProfit, typed.stopLoss)
-  }
-  return (
-    <form
-      onSubmit={submit}
-      aria-label={`${market} Take-profit and Stop-loss`}
-      className="flex flex-wrap items-end gap-2 px-3 py-2.5 shadow-[inset_0_1px_0_var(--hair)]"
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') onDone()
-      }}
-    >
-      <div className="flex w-[150px] flex-col gap-1">
-        <label htmlFor={`${id}-tp`} className={cn(HEAD, 'p-0 text-left')}>
-          {market} Take-profit
-        </label>
-        <input
-          id={`${id}-tp`}
-          value={typed.takeProfit}
-          onChange={(event) => setTyped({ ...typed, takeProfit: event.target.value })}
-          inputMode="decimal"
-          autoComplete="off"
-          placeholder="None"
-          autoFocus
-          className={PRICE_INPUT}
-        />
-      </div>
-      <div className="flex w-[150px] flex-col gap-1">
-        <label htmlFor={`${id}-sl`} className={cn(HEAD, 'p-0 text-left')}>
-          Stop-loss
-        </label>
-        <input
-          id={`${id}-sl`}
-          value={typed.stopLoss}
-          onChange={(event) => setTyped({ ...typed, stopLoss: event.target.value })}
-          inputMode="decimal"
-          autoComplete="off"
-          placeholder="None"
-          className={PRICE_INPUT}
-        />
-      </div>
-      <Button type="submit" className={cn(MINI, 'h-[34px] bg-fg text-panel')}>
-        Save
-      </Button>
-      <Button type="button" onClick={() => void save('', '')} className={cn(MINI, 'h-[34px]')}>
-        Clear both
-      </Button>
-      <Button type="button" onClick={onDone} className={cn(MINI, 'h-[34px]')}>
-        Cancel
-      </Button>
-      {note && <p className="m-0 basis-full text-[12px] text-down">{note}</p>}
-    </form>
-  )
-}
-
 /** Layout T2's panel under the chart (ADR 0017): the Paper account's Positions, Orders, History and Stats. */
 export function PositionsPanel() {
   const [note, setNote] = useState<string | null>(null)
@@ -278,7 +196,7 @@ export function PositionsPanel() {
               </tbody>
             </table>
             {editing && (
-              <ExitsEditor key={editing} market={editing} onDone={() => setEditing(null)} />
+              <ExitsForm key={editing} market={editing} onDone={() => setEditing(null)} />
             )}
             <p data-account="empty" className="m-0 max-w-[60ch] px-3 py-4 text-[13px] text-mut">
               No open Positions. A filled Order opens one.

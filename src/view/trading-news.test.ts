@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Increments } from '../session/protocol.ts'
-import { describeAway, describeNews, describeReply } from './trading-news.ts'
+import { describeAway, describeExits, describeNews, describeReply } from './trading-news.ts'
 
 const steps: Increments = { price: '0.01', size: '0.00000001' }
 const USD = 1_000_000
@@ -127,6 +127,15 @@ describe('what a toast and the live region say about the Paper account (ADR 0017
       tone: 'down',
       said: 'BTC-USD Position closed: sold 0.01000 BTC, P&L -$1.25.',
     })
+  })
+
+  it('announces saved exits without their prices (ADR 0019)', () => {
+    const exits = (takeProfit: number | null, stopLoss: number | null) =>
+      describeExits({ do: 'exits', market: 'BTC-USD', takeProfit, stopLoss })
+    expect(exits(10_400, 9_900)).toBe('BTC-USD Take-profit and Stop-loss set.')
+    expect(exits(null, 9_900)).toBe('BTC-USD Stop-loss set, no Take-profit.')
+    expect(exits(10_400, null)).toBe('BTC-USD Take-profit set, no Stop-loss.')
+    expect(exits(null, null)).toBe('BTC-USD Take-profit and Stop-loss removed.')
   })
 
   it('says nothing for a refusal, a resting Order, a cancel or exits set', () => {

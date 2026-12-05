@@ -159,7 +159,7 @@ export function ChartPanel() {
         <RecordingFiles />
         <ViewControls />
       </div>
-      <div className="relative min-h-0 flex-1">
+      <div data-chart-plot="" className="relative min-h-0 flex-1">
         <canvas
           ref={attachBaseCanvas}
           role="img"

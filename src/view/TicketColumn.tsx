@@ -24,7 +24,10 @@ import {
 import { attachAccount, incrementsFor } from './account-panel.ts'
 import { cn } from './cn.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
+import type { Exits } from './exit-drag.ts'
+import { basisOfEstimate, exitText, type ExitUnit } from './exit-units.ts'
 import { exitsFrom, PRICE_INPUT } from './exits.ts'
+import { ExitUnitControl } from './ExitsForm.tsx'
 import { formatMoney, parsePrice } from './money.ts'
 import { attachTicker } from './tickers.ts'
 import { resetPaper, sendPaper, sendTicket } from './paper-commands.ts'
@@ -33,6 +36,7 @@ import {
   sizeForShare,
   sizeFrom,
   sizeSwitched,
+  setTicketExits,
   type SizeUnit,
 } from './ticket-estimate.ts'
 import {
@@ -43,6 +47,7 @@ import {
   setTicketSide,
   useTicketSide,
 } from './ticket-keys.ts'
+import { trading } from './trading-bridge.ts'
 import { TICKET_PLACE } from './trading-frames.ts'
 import { movedCount, useAccountMoved } from './trading-toasts.tsx'
 import { useUi } from './ui-store.ts'
@@ -247,7 +252,23 @@ function Ticket() {
   const offId = useId()
 
   const typed = sizeFrom(size, unit, market)
-  const exits = exitsFrom(market, takeProfit, stopLoss)
+  const exitUnit = useUi((s) => s.exitUnit)
+  // A price goes to the worker with the estimate; a % or a P&L is worked out from the estimate
+  // itself, when the Order is placed (ADR 0019).
+  const exits: Partial<Exits> | { reason: string } =
+    exitUnit === 'price' ? exitsFrom(market, takeProfit, stopLoss) : {}
+  useEffect(
+    () => setTicketExits({ takeProfit, stopLoss, unit: exitUnit }),
+    [takeProfit, stopLoss, exitUnit],
+  )
+  const switchExitUnit = (to: ExitUnit) => {
+    const basis = basisOfEstimate(trading.estimate)
+    const read = exitsFrom(market, takeProfit, stopLoss, exitUnit, basis)
+    const steps = incrementsFor(market)
+    const text = (ticks: number | null) => exitText(ticks, to, basis, steps)
+    setTakeProfit('reason' in read ? '' : text(read.takeProfit))
+    setStopLoss('reason' in read ? '' : text(read.stopLoss))
+  }
   const limitPrice = (() => {
     const steps = incrementsFor(market)
     return steps ? parsePrice(limit, steps.price) : null
@@ -300,12 +321,16 @@ function Ticket() {
       }
       price = limitPrice
     }
-    if ('reason' in exits) {
-      setNote({ text: exits.reason, kind: 'block' })
+    const read =
+      exitUnit === 'price'
+        ? exits
+        : exitsFrom(market, takeProfit, stopLoss, exitUnit, basisOfEstimate(trading.estimate))
+    if ('reason' in read) {
+      setNote({ text: read.reason, kind: 'block' })
       return
     }
     setPlacing(true)
-    const order = { market, side, size: typed, leverage, ...exits }
+    const order = { market, side, size: typed, leverage, ...read }
     const result = await sendPaper(
       type === 'limit' ? { do: 'limit', price, ...order } : { do: 'order', ...order },
     )
@@ -497,19 +522,29 @@ function Ticket() {
             ))}
           </div>
         </Slider>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className={LABEL}>Exits in</span>
+          <ExitUnitControl onSwitch={switchExitUnit} />
+        </div>
+        <div ref={attachEstimate} className="grid grid-cols-2 gap-2">
           <div className="flex flex-col gap-1">
             <label htmlFor={`${exitsId}-tp`} className={LABEL}>
               Take-profit
             </label>
             <input
               id={`${exitsId}-tp`}
+              aria-describedby={`${exitsId}-tp-hint`}
               value={takeProfit}
               onChange={(event) => setTakeProfit(event.target.value)}
               inputMode="decimal"
               autoComplete="off"
               placeholder="Optional"
               className={PRICE_INPUT}
+            />
+            <span
+              id={`${exitsId}-tp-hint`}
+              data-estimate="tp-hint"
+              className="font-number min-h-[15px] text-[11px] text-mut"
             />
           </div>
           <div className="flex flex-col gap-1">
@@ -518,12 +553,18 @@ function Ticket() {
             </label>
             <input
               id={`${exitsId}-sl`}
+              aria-describedby={`${exitsId}-sl-hint`}
               value={stopLoss}
               onChange={(event) => setStopLoss(event.target.value)}
               inputMode="decimal"
               autoComplete="off"
               placeholder="Optional"
               className={PRICE_INPUT}
+            />
+            <span
+              id={`${exitsId}-sl-hint`}
+              data-estimate="sl-hint"
+              className="font-number min-h-[15px] text-[11px] text-mut"
             />
           </div>
         </div>

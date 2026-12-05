@@ -50,3 +50,31 @@ describe('the ticket’s estimate for a limit Order (spec story 11)', () => {
     )
   })
 })
+
+describe('the ticket’s exits in %, or P&L $ (ADR 0019)', () => {
+  /** 1 BTC bought at 100.00 as a taker. */
+  const estimate: Estimate = {
+    ...resting,
+    size: BTC,
+    price: 10_000,
+    position: { side: 'long', size: BTC, cost: 100_000_000, margin: 100_000_000, fees: 50_000 },
+  }
+
+  it('shows the price and the P&L under an exit typed in %', () => {
+    const typed = { takeProfit: '+1', stopLoss: '-2.5', unit: 'percent' as const }
+    expect(estimateFields({ max: null, order: estimate }, typed)).toMatchObject({
+      // At 101.00: $1 up less $0.05 and $0.0505. At 97.50: $2.50 down, $0.05 and $0.04875.
+      'tp-hint': '101.00 · +$0.90',
+      'sl-hint': '97.50 · -$2.60',
+    })
+  })
+
+  it('shows nothing under an empty field, or before there is an estimate', () => {
+    const typed = { takeProfit: '', stopLoss: '-5', unit: 'pnl' as const }
+    expect(estimateFields({ max: null, order: estimate }, typed)).toMatchObject({
+      'tp-hint': '',
+      'sl-hint': '95.10 · -4.90%',
+    })
+    expect(estimateFields(null, typed)).toMatchObject({ 'tp-hint': '', 'sl-hint': '' })
+  })
+})

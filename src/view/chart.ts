@@ -131,6 +131,13 @@ const point = (canvas: HTMLCanvasElement, e: PointerEvent | WheelEvent) => {
   return { x: e.clientX - r.left, y: e.clientY - r.top }
 }
 
+/** Shows the exit drag a pointer event first; it lives in the trading chunk (ADR 0019). */
+const exits = (
+  type: 'down' | 'move' | 'up' | 'cancel',
+  e: PointerEvent,
+  at: { x: number; y: number },
+) => trading.view?.exitPointer(type, e.pointerId, e.pointerType, at.x, at.y) ?? null
+
 function listen(canvas: HTMLCanvasElement, signal: AbortSignal): void {
   const options = { signal }
   // One pointer pans; two fingers pinch. Each change in the pointers pressed starts the gesture
@@ -152,7 +159,10 @@ function listen(canvas: HTMLCanvasElement, signal: AbortSignal): void {
       if (e.button !== 0 || pressed.size >= 2 || (pressed.size === 1 && e.pointerType === 'mouse'))
         return
       canvas.setPointerCapture(e.pointerId)
-      pressed.set(e.pointerId, point(canvas, e).x)
+      const at = point(canvas, e)
+      // A press on a Take-profit or Stop-loss line is the exit drag's, not a pan (ADR 0019).
+      if (exits('down', e, at) === 'claimed') return
+      pressed.set(e.pointerId, at.x)
       restart()
     },
     options,
@@ -162,6 +172,14 @@ function listen(canvas: HTMLCanvasElement, signal: AbortSignal): void {
     (e) => {
       const at = point(canvas, e)
       keyStart = null
+      const exit = exits('move', e, at)
+      if (pressed.size === 0) canvas.style.cursor = exit ? 'row-resize' : ''
+      if (exit === 'claimed') {
+        // A finger's long press grabbed the line it was panning from: the pan stops there.
+        if (pressed.delete(e.pointerId)) restart()
+        pointer = null
+        return
+      }
       if (pressed.has(e.pointerId)) pressed.set(e.pointerId, at.x)
       if (twoFingers) {
         const [a, b] = twoFingers.ids
@@ -179,6 +197,7 @@ function listen(canvas: HTMLCanvasElement, signal: AbortSignal): void {
     options,
   )
   const end = (e: PointerEvent) => {
+    exits(e.type === 'pointerup' ? 'up' : 'cancel', e, point(canvas, e))
     if (!pressed.delete(e.pointerId)) return
     restart()
     // A finger lifted off the glass leaves no crosshair behind.

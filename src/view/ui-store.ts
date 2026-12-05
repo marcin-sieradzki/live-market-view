@@ -15,6 +15,7 @@ import {
   saveMarkets,
   type SavedMarkets,
 } from './saved-markets.ts'
+import { EXIT_UNIT_KEY, readExitUnit, type ExitUnit } from './exit-unit.ts'
 import { trading } from './trading-bridge.ts'
 import { initialTheme, keepTheme, onSystemTheme, showTheme, type Theme } from './theme.ts'
 
@@ -63,6 +64,9 @@ interface UiState extends OpenMarkets {
   openMarket(market: MarketId): void
   /** Closes a tab, never the last; closing the one on screen shows its neighbour. */
   closeMarket(market: MarketId): void
+  /** What Take-profit and Stop-loss are typed in: price, % or P&L $; kept across visits (ADR 0019). */
+  exitUnit: ExitUnit
+  setExitUnit(unit: ExitUnit): void
   setInterval(interval: Interval): void
   setPanel(panel: Panel): void
   chooseTheme(theme: Theme): void
@@ -73,6 +77,14 @@ interface UiState extends OpenMarkets {
 
 const start = initialTheme()
 showTheme(start.theme)
+
+function loadExitUnit(): ExitUnit {
+  try {
+    return readExitUnit(localStorage.getItem(EXIT_UNIT_KEY))
+  } catch {
+    return 'price'
+  }
+}
 
 function loadMarkets(): SavedMarkets | null {
   try {
@@ -142,6 +154,15 @@ export const useUi = create<UiState>()((set, get) => ({
     const index = tabs.indexOf(market)
     const neighbour = next.tabs[Math.min(index, next.tabs.length - 1)]!
     set({ ...next, market: shown === market ? neighbour : shown })
+  },
+  exitUnit: loadExitUnit(),
+  setExitUnit: (exitUnit) => {
+    try {
+      localStorage.setItem(EXIT_UNIT_KEY, exitUnit)
+    } catch {
+      // Private windows can refuse storage; the unit still holds for this visit.
+    }
+    set({ exitUnit })
   },
   setInterval: (interval) => set({ interval }),
   setPanel: (panel) => set({ panel }),
