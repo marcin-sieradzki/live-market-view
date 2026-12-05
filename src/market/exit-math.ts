@@ -97,3 +97,38 @@ export function priceForPercent(fill: number, hundredths: number): number | null
 export function percentOf(fill: number, price: number): number {
   return Math.round(((price - fill) * 10_000) / fill)
 }
+
+/**
+ * Why a Take-profit or Stop-loss cannot be set on a Position of this side now, or null. `twice`
+ * is the best bid plus the best ask: twice the Mid price, in ticks.
+ */
+export function badExits(
+  side: Held['side'],
+  exits: { takeProfit?: number | null; stopLoss?: number | null },
+  twice: bigint,
+): string | null {
+  const { takeProfit, stopLoss } = exits
+  const long = side === 'long'
+  const above = (price: number) => 2n * BigInt(price) > twice
+  const below = (price: number) => 2n * BigInt(price) < twice
+  if (takeProfit != null && !(long ? above(takeProfit) : below(takeProfit)))
+    return `A ${side}'s Take-profit must be ${long ? 'above' : 'below'} the Mid price.`
+  if (stopLoss != null && !(long ? below(stopLoss) : above(stopLoss)))
+    return `A ${side}'s Stop-loss must be ${long ? 'below' : 'above'} the Mid price.`
+  return null
+}
+
+/**
+ * Why a Stop-loss lies at or beyond the Position's liquidation price, or null: Liquidation would
+ * always come first, so such a Stop-loss could never fill.
+ */
+export function stopLossBeyond(
+  side: Held['side'],
+  stopLoss: number | null | undefined,
+  liquidation: number | null,
+): string | null {
+  if (stopLoss == null || liquidation === null) return null
+  const long = side === 'long'
+  if (long ? stopLoss > liquidation : stopLoss < liquidation) return null
+  return `A ${side}'s Stop-loss must be ${long ? 'above' : 'below'} its liquidation price.`
+}

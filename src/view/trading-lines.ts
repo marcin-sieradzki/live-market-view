@@ -1,5 +1,12 @@
-import { baseOf, type AccountView, type Increments, type MarketId } from '../session/protocol.ts'
+import {
+  baseOf,
+  pnlClosedAt,
+  type AccountView,
+  type Increments,
+  type MarketId,
+} from '../session/protocol.ts'
 import { priceY, type ChartLayout } from './chart-painter.ts'
+import type { Chip, ExitKind, proposed } from './exit-drag.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import { formatMoney } from './money.ts'
 import type { Palette } from './palette.ts'
@@ -15,17 +22,23 @@ export interface ChartLine {
   label: string
   /** The short tag at its right end. */
   tag: string
+  /** The worker would refuse this exit where it is dragged or typed (ADR 0019). */
+  amber?: true
+  /** On the entry line: a "+ TP" or "+ SL" chip for each exit the Position lacks. */
+  chips?: ExitKind[]
 }
 
 /**
  * The lines the shown Market gets, painted bottom-most first: liquidation, Stop-loss,
  * Take-profit and entry for its Position, then its resting limit Orders. A Take-profit or
- * Stop-loss says what the Position would make closed there, after both fees.
+ * Stop-loss says what the Position would make closed there, after both fees. While an exit is
+ * dragged or the edit card is open, the exits are drawn where that proposes them (ADR 0019).
  */
 export function chartLines(
   account: AccountView | null,
   market: MarketId,
   steps: Increments | null,
+  proposal: ReturnType<typeof proposed> = null,
 ): ChartLine[] {
   if (!account || !steps) return []
   const lines: ChartLine[] = []
@@ -43,30 +56,33 @@ export function chartLines(
         tag: 'LIQ',
       })
     }
-    if (position.stopLoss !== null) {
-      const price = position.stopLoss
+    const chips: ExitKind[] = []
+    const exit = (kind: ExitKind, name: string, tag: string, own: number | null) => {
+      const set = kind === 'take-profit' ? position.takeProfit : position.stopLoss
+      const proposedPrice =
+        kind === 'take-profit' ? proposal?.exits.takeProfit : proposal?.exits.stopLoss
+      const price = proposal ? (proposedPrice ?? null) : set
+      if (price === null) return void chips.push(kind)
+      // Where the Position has it, the worker's own number; elsewhere the same sum, done here.
+      const pnl = price === set ? own : pnlClosedAt(position, price, steps)
       lines.push({
-        kind: 'stop-loss',
+        kind,
         price,
-        label: `Stop-loss${made(position.atStopLoss)}`,
-        tag: 'SL',
+        label: `${name}${made(pnl)}`,
+        tag,
+        ...(proposal?.problem?.kind === kind ? { amber: true as const } : {}),
       })
     }
-    if (position.takeProfit !== null) {
-      const price = position.takeProfit
-      lines.push({
-        kind: 'take-profit',
-        price,
-        label: `Take-profit${made(position.atTakeProfit)}`,
-        tag: 'TP',
-      })
-    }
+    exit('stop-loss', 'Stop-loss', 'SL', position.atStopLoss)
+    exit('take-profit', 'Take-profit', 'TP', position.atTakeProfit)
+    chips.reverse()
     const sideText = side === 'long' ? 'Long' : 'Short'
     lines.push({
       kind: 'entry',
       price: entry,
       label: `${sideText} ${size(position.size)} · ${position.leverage}x`,
       tag: 'ENTRY',
+      ...(chips.length > 0 ? { chips } : {}),
     })
   }
   for (const order of account.orders) {
@@ -122,7 +138,7 @@ function pill(
   colour: string,
   colours: LineColours,
   align: 'left' | 'right',
-): void {
+): number {
   const w = ctx.measureText(text).width + 12
   const left = align === 'left' ? x : x - w
   ctx.fillStyle = colours.panel
@@ -133,12 +149,16 @@ function pill(
   ctx.stroke()
   ctx.fillStyle = colour
   ctx.fillText(text, left + 6.5, y + 0.5)
+  return w
 }
+
+const CHIP_TEXT: Record<ExitKind, string> = { 'take-profit': '+ TP', 'stop-loss': '+ SL' }
 
 /**
  * The lines on the chart's top canvas (ADR 0012), so they follow pan and zoom: dashed across
  * the plot with a label at the left, a tag at the right and the price on the axis. A price off
- * the plot keeps its axis label at that edge, with an arrow toward it.
+ * the plot keeps its axis label at that edge, with an arrow toward it. `chips` is emptied and
+ * given the box of each chip drawn, for the exit drag to hit (ADR 0019).
  */
 export function paintLines(
   ctx: CanvasRenderingContext2D,
@@ -146,7 +166,9 @@ export function paintLines(
   lines: readonly ChartLine[],
   increment: string,
   colours: LineColours,
+  chips?: Chip[],
 ): void {
+  if (chips) chips.length = 0
   if (lines.length === 0) return
   ctx.save()
   ctx.lineWidth = 1
@@ -161,7 +183,7 @@ export function paintLines(
     l.priceH - 10,
   )
   lines.forEach((line, i) => {
-    const colour = colours[COLOUR[line.kind]]
+    const colour = line.amber ? colours.warn : colours[COLOUR[line.kind]]
     const above = at[i]! < 0
     const off = above || at[i]! > l.priceH
     const y = placed[i]!
@@ -176,7 +198,13 @@ export function paintLines(
       ctx.lineTo(l.plotW, ly)
       ctx.stroke()
       ctx.setLineDash([])
-      pill(ctx, line.label, 8, ly, colour, colours, 'left')
+      let x = 8 + pill(ctx, line.label, 8, ly, colour, colours, 'left') + 4
+      for (const kind of line.chips ?? []) {
+        const chipColour = colours[COLOUR[kind]]
+        const w = pill(ctx, CHIP_TEXT[kind], x, ly, chipColour, colours, 'left')
+        chips?.push({ kind, x, y: ly - 8.5, w, h: 17 })
+        x += w + 4
+      }
       pill(ctx, line.tag, l.plotW - 4, y, colour, colours, 'right')
     }
     // The price on the axis, filled like the live price's pill.

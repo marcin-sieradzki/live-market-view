@@ -1,7 +1,16 @@
 import { MARKETS, type Increments, type MarketEvent, type MarketId } from '../feed/events.ts'
 import type { BookSide } from './book.ts'
 import { readMarket, type MarketState } from './market-state.ts'
-import { divide, pnlAt, scaleOf, TAKER_FEE, type Held, type Scale } from './exit-math.ts'
+import {
+  badExits,
+  divide,
+  pnlAt,
+  scaleOf,
+  stopLossBeyond,
+  TAKER_FEE,
+  type Held,
+  type Scale,
+} from './exit-math.ts'
 
 /**
  * The Paper account (ADR 0017): pure, beside market state in the worker. It reads the Book to walk
@@ -850,23 +859,6 @@ function twiceMid(state: MarketState, market: MarketId): bigint | null {
   return bid === undefined || ask === undefined ? null : BigInt(bid + ask)
 }
 
-/** Why a Take-profit or Stop-loss cannot be set on a Position of this side now, or null. */
-function badExits(
-  side: PositionSide,
-  exits: { takeProfit?: number | null; stopLoss?: number | null },
-  twice: bigint,
-): string | null {
-  const { takeProfit, stopLoss } = exits
-  const long = side === 'long'
-  const above = (price: number) => 2n * BigInt(price) > twice
-  const below = (price: number) => 2n * BigInt(price) < twice
-  if (takeProfit != null && !(long ? above(takeProfit) : below(takeProfit)))
-    return `A ${side}'s Take-profit must be ${long ? 'above' : 'below'} the Mid price.`
-  if (stopLoss != null && !(long ? below(stopLoss) : above(stopLoss)))
-    return `A ${side}'s Stop-loss must be ${long ? 'below' : 'above'} the Mid price.`
-  return null
-}
-
 /**
  * Breakeven (GLOSSARY): the price whose notional, less the taker fee to close, pays back the cost
  * and the fees to open: (cost + fees) ÷ (1 − 0.05%) for a long, (cost − fees) ÷ (1 + 0.05%) for a
@@ -892,12 +884,7 @@ function breakevenPrice(position: Position, scale: Scale): number | null {
  * would always come first, so such a Stop-loss could never fill.
  */
 function stopLossRefusal(position: Position, scale: Scale): string | null {
-  const { stopLoss, side } = position
-  const liquidation = liquidationPrice(position, scale)
-  if (stopLoss == null || liquidation === null) return null
-  const long = side === 'long'
-  if (long ? stopLoss > liquidation : stopLoss < liquidation) return null
-  return `A ${side}'s Stop-loss must be ${long ? 'above' : 'below'} its liquidation price.`
+  return stopLossBeyond(position.side, position.stopLoss, liquidationPrice(position, scale))
 }
 
 /**
