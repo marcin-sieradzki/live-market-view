@@ -98,8 +98,8 @@ export function ExitsForm({
   })
   const [note, setNote] = useState<string | null>(null)
   const id = useId()
-  const read = (text: { takeProfit: string; stopLoss: string }, in_: ExitUnit = unit) =>
-    exitsFrom(market, text.takeProfit, text.stopLoss, in_, basis)
+  const read = (text: { takeProfit: string; stopLoss: string }, from: ExitUnit = unit) =>
+    exitsFrom(market, text.takeProfit, text.stopLoss, from, basis)
   // The unit changed: what was typed is shown in the new one.
   if (typed.unit !== unit) {
     const exits = read(typed, typed.unit)
