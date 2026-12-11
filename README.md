@@ -56,6 +56,93 @@ The ticket column on the right trades a Paper account: $10,000 of pretend USD, i
 - **Catch-up retries what it could not fetch.** When the Exchange does not give every Candle, the account is told so once and the next load fetches the missing time again.
 - **One browser.** The account lives in this browser's storage; another browser or device starts its own.
 
+## Architecture at a glance
+
+Two views of the same app: the frontend on the main thread, and the data side in the Web Worker. There is no server of our own ([ADR 0001](docs/adr/0001-client-only-vite-app.md)): Coinbase's market data is public, so the app is a static build on Vercel and the worker does the work a backend would. The full diagram, with every module linked, is in [How it works](#how-it-works).
+
+### Frontend: main thread
+
+```mermaid
+flowchart LR
+  subgraph MT["Browser main thread"]
+    LOOP["Frame loop<br/>one requestAnimationFrame loop<br/>pulls once per Frame"]
+    subgraph PAINT["Painters: write canvas and DOM directly"]
+      CHART["Candlestick chart<br/>Canvas 2D, two layers<br/>pan · zoom · crosshair"]
+      BOOK["Book table<br/>changed cells only"]
+      OTHER["Trades · depth chart<br/>top bar · status bar"]
+    end
+    SHELL["React 19 shell<br/>layout, tabs, dialogs"]
+    STORE["Zustand store<br/>UI state only:<br/>Market, Interval, tab, theme"]
+    subgraph LAZY["Loaded after the first live Frame"]
+      TRADE["Paper trading UI<br/>ticket · Positions · toasts"]
+      PICK["Market picker"]
+    end
+  end
+  WK["Web Worker<br/>see the data side below"]
+
+  LOOP ==>|"pull: Market and tab on screen"| WK
+  WK ==>|"Frame update: changes only, or null"| LOOP
+  LOOP --> CHART & BOOK & OTHER
+  LOOP --> TRADE
+  STORE --> LOOP
+  SHELL <--> STORE
+  SHELL -.->|ref callbacks| PAINT
+  TRADE -.->|"Orders · exits · cancel"| WK
+
+  classDef ext fill:#64748b1a,stroke:#64748b,stroke-dasharray:4 3
+  classDef feed fill:#d977061f,stroke:#d97706
+  classDef market fill:#0596691f,stroke:#059669
+  classDef session fill:#3b82f61f,stroke:#3b82f6
+  classDef view fill:#8b5cf61f,stroke:#8b5cf6
+  class LOOP,CHART,BOOK,OTHER,SHELL,STORE,TRADE,PICK view
+  class WK session
+```
+
+### Data side: Coinbase to the Web Worker
+
+```mermaid
+flowchart LR
+  subgraph CB["Coinbase (public, no account)"]
+    WS(["Advanced Trade WebSocket<br/>ticker · market_trades · level2"])
+    REST(["Exchange REST API<br/>increments · 1m Candles"])
+  end
+  subgraph WK["Web Worker"]
+    ADAPT["Feed adapter<br/>parse · sequence check · watchdog<br/>reconnect with backoff"]
+    STATE["Market state<br/>Books, Trades, Candles<br/>integer ticks, no I/O"]
+    REC["Recording<br/>last 5 min + Snapshots"]
+    REPLAY["Replay<br/>a second market state,<br/>same code as live"]
+    ACCT["Paper account<br/>Positions · Orders · Margin<br/>checked on every Trade"]
+    FU["Frame updater<br/>diffs what was last sent"]
+  end
+  IDB[("IndexedDB<br/>saved Paper account")]
+  FILE[("Recording file<br/>.lmvr, gzipped columns")]
+  MT["Main thread<br/>Frame loop"]
+
+  WS -->|raw text| ADAPT
+  REST -->|"backfill on start"| STATE
+  ADAPT -->|market events| STATE
+  ADAPT --> REC
+  REC --> REPLAY
+  REC <--> FILE
+  STATE --> ACCT
+  STATE -->|live| FU
+  REPLAY -->|replaying| FU
+  ACCT --> FU
+  ACCT <--> IDB
+  FU ==>|"once per Frame"| MT
+
+  classDef ext fill:#64748b1a,stroke:#64748b,stroke-dasharray:4 3
+  classDef feed fill:#d977061f,stroke:#d97706
+  classDef market fill:#0596691f,stroke:#059669
+  classDef session fill:#3b82f61f,stroke:#3b82f6
+  classDef view fill:#8b5cf61f,stroke:#8b5cf6
+  class WS,REST,IDB,FILE ext
+  class ADAPT feed
+  class STATE,ACCT market
+  class REC,REPLAY,FU session
+  class MT view
+```
+
 ## How it works
 
 Everything that touches the market runs in a Web Worker; the main thread only paints. Once per Frame the main thread asks the worker what changed, and the worker answers with just that. Click a box to open its module; the ADR that decided it is named in the box or its group.
