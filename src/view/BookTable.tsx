@@ -49,6 +49,7 @@ export function BookTable() {
           <tr key={row} data-side="asks" data-row={row} className={ROW}>
             <td className="p-0 ps-3.5 text-left text-down" />
             <td className={cn(CELL, 'text-fg')}>
+              <span data-part="bar" aria-hidden="true" className="book-bar" />
               <span data-part="size" className="book-size" />
             </td>
             <td className={cn(CELL, 'pe-3.5 text-mut')} />
@@ -80,6 +81,7 @@ export function BookTable() {
           <tr key={row} data-side="bids" data-row={row} className={ROW}>
             <td className="p-0 ps-3.5 text-left text-up" />
             <td className={cn(CELL, 'text-fg')}>
+              <span data-part="bar" aria-hidden="true" className="book-bar" />
               <span data-part="size" className="book-size" />
             </td>
             <td className={cn(CELL, 'pe-3.5 text-mut')} />

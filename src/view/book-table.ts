@@ -17,6 +17,8 @@ interface Rows {
 /** One row of the table as created by the React shell, and what was last written into it. */
 interface RowCells {
   row: HTMLTableRowElement
+  /** The depth bar, whose `--depth` scales it from the right. */
+  bar: HTMLElement
   price: HTMLElement
   size: HTMLElement
   total: HTMLElement
@@ -73,6 +75,7 @@ function collect(table: HTMLTableElement, side: 'bids' | 'asks'): RowCells[] {
     const [price, size, total] = row.cells
     out[Number(row.dataset.row)] = {
       row,
+      bar: size!.querySelector<HTMLElement>('[data-part="bar"]') ?? row,
       price: price!,
       size: size!.querySelector<HTMLElement>('[data-part="size"]') ?? size!,
       total: total!,
@@ -192,7 +195,7 @@ function paintSide(
     }
     const depth = filled && most > 0 ? (total / most).toFixed(3) : '0'
     if (every || depth !== c.shownDepth) {
-      c.row.style.setProperty('--depth', depth)
+      c.bar.style.setProperty('--depth', depth)
       c.shownDepth = depth
     }
     if (every) c.shownFlash = ''
