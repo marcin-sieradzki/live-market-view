@@ -1,5 +1,6 @@
 import type { ConnectionState, Increments, MarketId, SessionStats } from '../session/protocol.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
+import { setText } from './set-text.ts'
 
 /** The pill tints on each new trade price and fades over this long (design D's motion). */
 const TINT_MS = 600
@@ -33,7 +34,7 @@ export function attachTopBarStats(element: HTMLElement | null): void {
 function write(field: Field, text: string): void {
   const label = labels[field]
   if (!label || shown[field] === text) return
-  label.textContent = text
+  setText(label, text)
   shown[field] = text
 }
 

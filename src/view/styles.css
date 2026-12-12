@@ -106,7 +106,9 @@ body {
 }
 
 /* The Book's depth bars grow from the right; the frame loop writes only --depth, 0 to 1, on each
-   row (ADR 0002). */
+   row's bar (ADR 0002). The bar is an empty element scaled from the right edge: a write restyles
+   only that element and moves no layout, where a variable on the row restyled the row and every
+   cell in it. The row is its stacking context, so the bar sits under the cells' text. */
 .book-asks {
   --bar: var(--downbar);
   --side: var(--down);
@@ -118,13 +120,20 @@ body {
 }
 
 .book-row {
-  background: linear-gradient(
-    to left,
-    transparent 6px,
-    var(--bar) 6px,
-    var(--bar) calc(6px + var(--depth, 0) * (100% - 12px)),
-    transparent 0
-  );
+  position: relative;
+  isolation: isolate;
+}
+
+.book-bar {
+  position: absolute;
+  inset-block: 0;
+  right: 6px;
+  z-index: -1;
+  width: calc(100% - 12px);
+  background: var(--bar);
+  transform: scaleX(var(--depth, 0));
+  transform-origin: right;
+  pointer-events: none;
 }
 
 /* A size cell whose Level jumped by more than half flashes in its side's colour; the frame loop

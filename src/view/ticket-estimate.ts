@@ -11,6 +11,7 @@ import { basisOfEstimate, exitHint, type ExitUnit } from './exit-units.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import { formatMoney, parseMoney } from './money.ts'
 import { trading } from './trading-bridge.ts'
+import { setText } from './set-text.ts'
 
 /**
  * The ticket's live estimate (ADR 0017): the worker works it out from the live Book for what the
@@ -96,7 +97,7 @@ export function attachEstimate(element: HTMLElement | null): (() => void) | unde
 
 function write(element: Element, text: string): void {
   if (shown.get(element) === text) return
-  element.textContent = text
+  setText(element, text)
   shown.set(element, text)
 }
 

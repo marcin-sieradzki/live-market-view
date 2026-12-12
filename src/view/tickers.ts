@@ -2,6 +2,7 @@ import { MARKETS, type FrameUpdate, type MarketId, type TickerView } from '../se
 import { formatUnits } from './format.ts'
 import { formatMoney } from './money.ts'
 import { trading } from './trading-bridge.ts'
+import { setText } from './set-text.ts'
 
 /**
  * Every Market's ticker figures as the worker last sent them, at most 4 times a second (ADR 0018):
@@ -28,7 +29,7 @@ export function alsoPaint(paint: (holder: HTMLElement, ticker: TickerView | unde
 /** Writes `text` into `element` unless it already shows it. */
 export function write(element: Element | null, text: string): void {
   if (!element || shown.get(element) === text) return
-  element.textContent = text
+  setText(element, text)
   shown.set(element, text)
 }
 

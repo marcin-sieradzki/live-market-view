@@ -7,6 +7,7 @@ import {
 } from '../session/protocol.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import type { Palette } from './palette.ts'
+import { setText } from './set-text.ts'
 
 const depths = {} as Record<MarketId, Depth>
 for (const market of MARKETS) depths[market] = { bids: [], asks: [] }
@@ -109,10 +110,10 @@ export function paintDepth(
   const depth = depths[market]
   const summary = depthSummary(total(depth.bids), total(depth.asks))
   if (leadLabel && summary.lead !== shownLead) {
-    leadLabel.textContent = shownLead = summary.lead
+    setText(leadLabel, (shownLead = summary.lead))
   }
   if (restLabel && summary.rest !== shownRest) {
-    restLabel.textContent = shownRest = summary.rest
+    setText(restLabel, (shownRest = summary.rest))
   }
   if (!canvas || !increments || size.width === 0) return
   if (painted.depth === depth && painted.palette === palette && painted.increments === increments) {

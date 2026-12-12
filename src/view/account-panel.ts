@@ -12,6 +12,7 @@ import { trading } from './trading-bridge.ts'
 import { formatUnits, formatUnitsTo } from './format.ts'
 import { pastBreakeven } from './exit-units.ts'
 import { formatMoney } from './money.ts'
+import { setText } from './set-text.ts'
 
 /**
  * The Paper account's live numbers (ADR 0017): the ticket column's header and the Positions tab.
@@ -42,7 +43,7 @@ export function attachAccount(element: HTMLElement | null): (() => void) | undef
 
 function write(element: Element | null, text: string): void {
   if (!element || shown.get(element) === text) return
-  element.textContent = text
+  setText(element, text)
   shown.set(element, text)
 }
 

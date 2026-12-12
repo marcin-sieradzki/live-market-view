@@ -1,4 +1,5 @@
 import { sampleAt, type FrameMetrics } from './metrics.ts'
+import { setText } from './set-text.ts'
 
 /** Numbers change four times a second so they can be read; the sparklines move every Frame. */
 const TEXT_EVERY_MS = 250
@@ -105,7 +106,7 @@ export function showMode(mode: Mode, speed: number): void {
   const text = modeText(mode, speed, stressLoad)
   if (!modeElement || !modeLabel || text === shownMode) return
   modeElement.dataset.mode = mode === 'live' && stressLoad !== null ? 'replay' : mode
-  modeLabel.textContent = text
+  setText(modeLabel, text)
   shownMode = text
 }
 
@@ -136,7 +137,7 @@ const tenth = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximum
 function write(name: StatusText, text: string): void {
   const element = texts[name]
   if (!element || shown[name] === text) return
-  element.textContent = text
+  setText(element, text)
   shown[name] = text
 }
 

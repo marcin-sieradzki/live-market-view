@@ -38,6 +38,7 @@ import { formatUnits, formatUnitsTo } from './format.ts'
 import type { Palette } from './palette.ts'
 import { trading } from './trading-bridge.ts'
 import { useUi } from './ui-store.ts'
+import { setText } from './set-text.ts'
 
 // The chart's two canvases (ADR 0012), attached by the React shell through ref callbacks.
 let base: HTMLCanvasElement | null = null
@@ -321,7 +322,7 @@ function writeLegend(candle: Candle | null, increments: Increments | null, inter
   legendShown = { candle, increments }
   const text = (field: LegendField, value: string) => {
     const element = legend[field]
-    if (element && element.textContent !== value) element.textContent = value
+    if (element) setText(element, value)
   }
   if (!candle || !increments) {
     for (const field of Object.keys(legend) as LegendField[]) text(field, '—')

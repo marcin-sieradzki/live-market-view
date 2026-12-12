@@ -475,6 +475,22 @@ The Recording played is the Recording file named by `?recording=/run.lmvr` (a fi
 
 To measure: `npx playwright install chromium` once, then `npm run build && npm run perf:stress`. `THROTTLE`, `MEASURE_SECONDS`, `WARMUP_SECONDS`, `LOADS` (`1,10,50`) and `RECORDING` (a Recording file's path, served from `dist/`) change the run.
 
+`scripts/perf-hill.mjs` compares builds head to head: `DISTS=dist-before,dist-after npm run perf:hill` serves each built copy and alternates fresh pages between them (`SAMPLES`, 5 each), so both see the same machine. Its number is main-thread busy time per second (CDP `Performance.getMetrics` TaskDuration: script, style, layout, paint and commit) at `?stress=1&load=10` with the Book open, CPU unthrottled (`THROTTLE`, 1) so the page keeps 60 fps and the number moves; at 4x the main thread is saturated and only FPS shows a change.
+
+### UI performance pass (December 2026)
+
+Five rounds of hill climbing on that number, each one change kept only if it beat the build before it head to head. Cloud sandbox, headless Chromium with software rendering, medians of 5 samples:
+
+| Round | Change                                                                                                                                                                                  | Before ms/s | After ms/s | Result              |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ---------- | ------------------- |
+| 1     | Live text written into the existing text node (`src/view/set-text.ts`) instead of replacing it; a new node re-checked every ui-sdk `:has()` rule up to the root on each Book cell write | 512         | 439        | Kept, -14%          |
+| 2     | `--depth`, `--flash` and `--tint` registered with `@property` as non-inherited numbers                                                                                                  | 448         | 499        | Reverted, +11%      |
+| 3     | Depth bars are empty elements scaled from the right edge, so a write restyles one bar, not the row and its cells                                                                        | 444         | 385        | Kept, -13%          |
+| 4     | One stacking context for the table instead of one per row                                                                                                                               | 346         | 345        | Reverted, no change |
+| 5     | `will-change: transform` on the depth bars                                                                                                                                              | 376         | 377        | Reverted, no change |
+
+Head to head at the end (7 samples each): 470 to 375 ms/s, -20%; style and layout 200 to 116 ms/s, -42%. With the CPU slowed 4x: 25 to 34.5 FPS. Pixels: the Book's bars match to within one level of colour inside a bar and one device pixel of anti-aliasing at a bar's ends. What is left is mostly whole-page layout on every Frame (Book, top bar and status bar text all dirty the root) and canvas commits.
+
 ### Findings
 
 From one short pass in a sandbox (4x throttled, software rendering, 3 s a row), so these are directions, not numbers:
