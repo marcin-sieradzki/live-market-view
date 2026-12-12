@@ -6,6 +6,7 @@ import {
   type Trade,
 } from '../session/protocol.ts'
 import { formatSize, formatUnits } from './format.ts'
+import { setText } from './set-text.ts'
 
 /**
  * One Market's newest Trades as the worker sent them (ADR 0010): a ring of `TRADE_ROWS`, and the
@@ -126,16 +127,15 @@ export function paintTrades(market: MarketId, increments: Increments | null): vo
     if (shown === c.shown) continue
     c.shown = shown
     if (!trade) {
-      c.arrow.textContent = c.direction.textContent = c.price.textContent = ''
-      c.size.textContent = c.time.textContent = ''
+      for (const cell of [c.arrow, c.direction, c.price, c.size, c.time]) setText(cell, '')
       continue
     }
     const up = trade.direction === 'up'
     c.row.dataset.direction = trade.direction
-    c.arrow.textContent = up ? '▲' : '▼'
-    c.direction.textContent = up ? 'up ' : 'down '
-    c.price.textContent = formatUnits(trade.price, increments.price)
-    c.size.textContent = formatSize(trade.size, increments.size)
-    c.time.textContent = clock(trade.time)
+    setText(c.arrow, up ? '▲' : '▼')
+    setText(c.direction, up ? 'up ' : 'down ')
+    setText(c.price, formatUnits(trade.price, increments.price))
+    setText(c.size, formatSize(trade.size, increments.size))
+    setText(c.time, clock(trade.time))
   }
 }

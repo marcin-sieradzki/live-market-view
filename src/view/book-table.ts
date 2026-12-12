@@ -6,6 +6,7 @@ import {
   type MarketId,
 } from '../session/protocol.ts'
 import { formatSize, formatUnits } from './format.ts'
+import { setText } from './set-text.ts'
 
 /** The rows the worker sent for one Market: flat `[price, size, …]`, row 0 nearest the Spread. */
 interface Rows {
@@ -178,15 +179,15 @@ function paintSide(
     if (moved) c.flashAt = -Infinity
     else if (flash && size !== c.shownSize) maybeFlash(c, size, now)
     if (every || moved) {
-      c.price.textContent = filled ? formatUnits(price, inc.price) : ''
+      setText(c.price, filled ? formatUnits(price, inc.price) : '')
       c.shownPrice = shownPrice
     }
     if (every || size !== c.shownSize) {
-      c.size.textContent = filled ? formatSize(size, inc.size) : ''
+      setText(c.size, filled ? formatSize(size, inc.size) : '')
       c.shownSize = size
     }
     if (every || shownTotal !== c.shownTotal) {
-      c.total.textContent = filled ? formatSize(total, inc.size) : ''
+      setText(c.total, filled ? formatSize(total, inc.size) : '')
       c.shownTotal = shownTotal
     }
     const depth = filled && most > 0 ? (total / most).toFixed(3) : '0'
@@ -252,7 +253,7 @@ export function paintBook(
   const spread =
     bestBid !== null && bestAsk !== null ? formatUnits(bestAsk - bestBid, increments.price) : '—'
   if (spreadLabel && spread !== shownSpread) {
-    spreadLabel.textContent = spread
+    setText(spreadLabel, spread)
     shownSpread = spread
   }
   if (lastPrice !== null && lastPrice !== previousLast[market]) {
@@ -263,7 +264,7 @@ export function paintBook(
   const last = lastPrice === null ? '—' : formatUnits(lastPrice, increments.price)
   const shown = `${last} ${direction[market]}`
   if (lastLabel && shown !== shownLast) {
-    lastLabel.textContent = last
+    setText(lastLabel, last)
     lastLabel.dataset.direction = direction[market]
     shownLast = shown
   }

@@ -41,6 +41,7 @@ import { describeMarket, paintTopBar, topBarFading } from './top-bar.ts'
 import { applyTrades, clearTrades, paintTrades, resetTrades } from './trades-table.ts'
 import { applyTickers, paintTickers } from './tickers.ts'
 import { useUi } from './ui-store.ts'
+import { setText } from './set-text.ts'
 
 interface Painted {
   increments: Increments | null
@@ -448,7 +449,7 @@ export function startFrameLoop(
       // Only the open tab is painted; the others catch up when opened.
       if (panel === 'trades') paintTrades(market, painted.increments)
       if (connectionLabel && connection !== shownConnection) {
-        connectionLabel.textContent = connection
+        setText(connectionLabel, connection)
         connectionLabel.dataset.state = connection
         shownConnection = connection
       }
