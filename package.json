@@ -22,6 +22,7 @@
     "fixture:candles": "node scripts/make-candle-fixture.mjs",
     "perf:phone": "node scripts/phone-frames.mjs",
     "perf:stress": "node scripts/stress-frames.mjs",
+    "perf:hill": "node scripts/perf-hill.mjs",
     "a11y": "npm run build && node scripts/a11y.mjs",
     "journey": "npm run build && node scripts/trading-journey.mjs",
     "journey:markets": "npm run build && node scripts/markets-journey.mjs",
