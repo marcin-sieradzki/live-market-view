@@ -36,7 +36,7 @@ export function MarketTabs() {
       >
         <TabsList
           aria-label="Open Markets"
-          className="flex min-w-0 overflow-x-auto rounded-[9px] border border-hair bg-raise"
+          className="flex min-w-0 overflow-x-auto overflow-y-hidden [scrollbar-width:none] rounded-[9px] border border-hair bg-raise"
         >
           {tabs.map((id) => (
             <TabsTab
